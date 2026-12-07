@@ -7,7 +7,13 @@ module.exports = async (req, res) => {
   const tipo = b.type || q.type || q.topic || '';
   const id = (b.data && b.data.id) || q['data.id'] || q.id;
   if (req.method === 'POST' && tipo === 'payment' && id) {
-    try { await procesarPago(id); } catch (e) { console.error('webhook', id, e.message); return res.status(500).send('error'); }
+    try { await procesarPago(id); }
+    catch (e) {
+      console.error('webhook', id, e.message);
+      // pago inexistente (ej. la notificación de prueba del panel de Mercado Pago): se ignora
+      if (/Mercado Pago 404/.test(e.message)) return res.status(200).send('ok');
+      return res.status(500).send('error');   // Mercado Pago reintenta
+    }
   }
   res.status(200).send('ok');
 };

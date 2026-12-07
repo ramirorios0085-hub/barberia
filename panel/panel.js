@@ -43,6 +43,17 @@
   }
   function fallo(e){ console.error(e); toast(e.message || 'Algo salió mal', true); }
   function opts(list, sel){ return list.map(function(o){ return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(sel) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join(''); }
+  function regalo(){ var c = D.config.cumpleanos; return c && c.activo !== false && c.regalo ? c.regalo : ''; }
+  function cumpleMes(f){ return f && +f.slice(5, 7) === +hoy().slice(5, 7); }
+  function cumpleTxt(f){ if (!f) return ''; var d = K.parse(f); return d.getDate() + ' de ' + K.MONTHS[d.getMonth()]; }
+  function diasAlCumple(f){ // 0 = hoy
+    if (!f) return 999; var h = K.parse(hoy()), d = new Date(h.getFullYear(), +f.slice(5, 7) - 1, +f.slice(8, 10));
+    if (d < h) d.setFullYear(h.getFullYear() + 1); return Math.round((d - h) / 864e5);
+  }
+  function msgCumple(c){
+    return '¡Feliz cumple, ' + String(c.nombre || '').split(' ')[0] + '! 🎂 Te saluda todo el equipo de ' + K.CFG.nombre + '.' +
+      (regalo() ? ' Este mes te regalamos ' + regalo() + ': reservá cuando quieras en ' + location.origin + '/reservar/ y avisanos que es tu cumple.' : '');
+  }
   function linkTarjeta(c){ return location.origin + '/cliente/?t=' + c.token; }
   function waCliente(tel, msg){ return K.waLink(msg, K.telWa(tel)); }
 
@@ -75,7 +86,7 @@
     return m;
   }
   function fld(label, name, value, extra){ extra = extra || {};
-    var input = extra.select ? '<select name="' + name + '" id="m-' + name + '">' + extra.select + '</select>' :
+    var input = extra.select != null ? '<select name="' + name + '" id="m-' + name + '">' + extra.select + '</select>' :
       extra.area ? '<textarea name="' + name + '" id="m-' + name + '">' + esc(value || '') + '</textarea>' :
       '<input name="' + name + '" id="m-' + name + '" type="' + (extra.type || 'text') + '" value="' + esc(value == null ? '' : value) + '"' + (extra.attrs || '') + '>';
     return '<div class="field' + (extra.full ? ' full' : '') + '"' + (extra.hidden ? ' hidden' : '') + '><label for="m-' + name + '">' + label + '</label>' + input + (extra.hint ? '<span class="hint">' + extra.hint + '</span>' : '') + '</div>';
@@ -286,21 +297,30 @@
     var r = t.cliente_id ? await resumenCliente(t.cliente_id) : null;
     var disp = r ? Math.max(0, Math.floor(r.validos / meta()) - r.gratis_usados) : 0;
     var resta = Math.max(0, (+t.precio) - senaPagada(t)), refDe = null;
+    var cli = t.cliente_id ? await q(sb.from('clientes').select('fecha_nacimiento').eq('id', t.cliente_id).maybeSingle()) : null;
+    var esCumple = cli && cumpleMes(cli.fecha_nacimiento);
     modal({ title: 'Cobrar a ' + esc(String(t.nombre || '').split(' ')[0]), ok: 'Cobrar', body:
       '<div class="info"><b>' + esc(t.servicio_nombre) + '</b> · ' + money(t.precio) + (senaPagada(t) ? ' · seña pagada ' + money(senaPagada(t)) : '') + '</div>' +
+      (esCumple ? '<div class="info green">🎂 <b>Cumple el ' + cumpleTxt(cli.fecha_nacimiento) + '.</b>' + (regalo() ? ' Regalo de cumpleaños: ' + esc(regalo()) + '.' : '') + chk('Es su regalo de cumpleaños (no se cobra)', 'cumple', false) + '</div>' : '') +
       (disp ? '<div class="info green">🎁 <b>Tiene ' + (disp > 1 ? disp + ' cortes gratis' : 'un corte gratis') + '</b> en el Club Kairo.' + chk('Usar el corte gratis ahora', 'gratis', false) + '</div>' : '') +
       (r ? '<p class="muted" style="font-size:14px;margin-bottom:12px">Club Kairo: ' + (r.validos % meta()) + ' de ' + meta() + ' sellos · ' + r.visitas + ' visita' + (r.visitas == 1 ? '' : 's') + ' antes de hoy</p>' : '') +
       (r && !r.visitas ? buscadorHtml('¿Quién lo recomendó? <small>(opcional)</small>', 'Es su primera visita: si lo trajo otro cliente, le sumás un sello.') : '') +
       '<div class="fgrid">' + fld('Monto a cobrar', 'monto', resta, { type: 'number', attrs: ' min="0" step="100" inputmode="numeric"' }) +
       fld('Medio de pago', 'medio', '', { select: opts(MEDIOS, 'efectivo') }) + '</div>',
-      onOpen: function(m){ var g = m.$('[name=gratis]'); if (g) g.onchange = function(){ m.$('[name=monto]').value = g.checked ? 0 : resta; }; if (m.$('.bus')) refDe = buscador(m.$('.bus'), t.cliente_id); },
+      onOpen: function(m){ var g = m.$('[name=gratis]'), cu = m.$('[name=cumple]');
+        var upd = function(){ m.$('[name=monto]').value = (g && g.checked) || (cu && cu.checked) ? 0 : resta; };
+        if (g) g.onchange = function(){ if (g.checked && cu) cu.checked = false; upd(); };
+        if (cu) cu.onchange = function(){ if (cu.checked && g) g.checked = false; upd(); }; if (m.$('.bus')) refDe = buscador(m.$('.bus'), t.cliente_id); },
       onOk: async function(w){
         var ref = refDe ? refDe() : null;
-        var gratis = !!(w.querySelector('[name=gratis]') || {}).checked, monto = gratis ? 0 : num(w.querySelector('[name=monto]').value), medio = w.querySelector('[name=medio]').value;
-        await q(sb.from('turnos').update({ estado: 'atendido', cobrado: monto, medio_pago: medio, gratis: gratis }).eq('id', t.id));
+        var gratis = !!(w.querySelector('[name=gratis]') || {}).checked, cumple = !!(w.querySelector('[name=cumple]') || {}).checked;
+        var monto = gratis || cumple ? 0 : num(w.querySelector('[name=monto]').value), medio = w.querySelector('[name=medio]').value;
+        var up = { estado: 'atendido', cobrado: monto, medio_pago: medio, gratis: gratis };
+        if (cumple) up.nota = (t.nota ? t.nota + ' · ' : '') + 'Regalo de cumpleaños';
+        await q(sb.from('turnos').update(up).eq('id', t.id));
         if (monto > 0) await q(sb.from('caja').insert({ fecha: hoy(), tipo: 'ingreso', concepto: (t.servicio_nombre || 'Servicio') + ' · ' + (t.nombre || ''), monto: monto, medio: medio, turno_id: t.id, barbero_id: t.barbero_id }));
         if (ref) await q(sb.from('sellos').insert({ cliente_id: ref.id, motivo: 'referido', referido_id: t.cliente_id, nota: 'Trajo a ' + (t.nombre || '') }));
-        toast((gratis ? 'Corte gratis registrado' : 'Cobrado ' + money(monto)) + (ref ? ' · sello para ' + ref.nombre.split(' ')[0] : ''));
+        toast((cumple ? 'Regalo de cumpleaños registrado' : gratis ? 'Corte gratis registrado' : 'Cobrado ' + money(monto)) + (ref ? ' · sello para ' + ref.nombre.split(' ')[0] : ''));
         refrescar();
         if (t.cliente_id && t.telefono) postCobro(t);
       } });
@@ -514,14 +534,23 @@
     lista.forEach(function(c){ c.disp = Math.max(0, Math.floor(c.validos / m) - c.gratis_usados); });
     var vuelven = lista.filter(function(c){ return c.visitas >= 2; }).length, conVisita = lista.filter(function(c){ return c.visitas >= 1; }).length;
     var nuevos = lista.filter(function(c){ return c.primera && mesDe(c.primera) === mes; }).length, conGratis = lista.filter(function(c){ return c.disp > 0; }).length;
+    function cumples(){
+      var l = lista.filter(function(c){ return c.fecha_nacimiento && diasAlCumple(c.fecha_nacimiento) <= 7; }).sort(function(a, b){ return diasAlCumple(a.fecha_nacimiento) - diasAlCumple(b.fecha_nacimiento); });
+      if (!l.length) return '';
+      return '<div class="card"><h2>🎂 Cumpleaños de esta semana' + (regalo() ? ' <small>regalo: ' + esc(regalo()) + '</small>' : '') + '</h2><div class="rows">' + l.map(function(c){
+        var d = diasAlCumple(c.fecha_nacimiento);
+        return '<div class="row"><div class="grow"><b>' + esc(c.nombre) + '</b><small>' + (d === 0 ? '¡Hoy!' : d === 1 ? 'Mañana' : 'En ' + d + ' días') + ' · ' + cumpleTxt(c.fecha_nacimiento) + '</small></div>' +
+          (c.telefono ? '<a class="btn btn-wa btn-xs" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgCumple(c)) + '">' + ic('wa') + 'Saludar</a>' : '') + '</div>';
+      }).join('') + '</div></div>';
+    }
     var html = '<div class="vh"><div><h1>Clientes</h1><p class="sub">Club Kairo: cada ' + m + ' cortes, uno gratis.</p></div><div class="acts"><button class="btn btn-primary btn-sm" data-a="nuevo">' + ic('plus') + 'Cliente</button></div></div>' +
       '<div class="kpis"><div class="kpi"><small>Clientes</small><b>' + lista.length + '</b><span>' + conVisita + ' ya vinieron</span></div>' +
       '<div class="kpi good"><small>Vuelven</small><b>' + vuelven + '</b><span>' + (conVisita ? Math.round(vuelven / conVisita * 100) : 0) + '% vino 2 veces o más</span></div>' +
       '<div class="kpi"><small>Nuevos este mes</small><b>' + nuevos + '</b><span>primera visita en ' + K.MONTHS[+mes.slice(5) - 1] + '</span></div>' +
       '<div class="kpi"><small>Con corte gratis</small><b>' + conGratis + '</b><span>para usar</span></div></div>' +
       '<div class="bar"><input class="search" id="cl-busca" type="search" placeholder="Buscar por nombre, DNI o teléfono" value="' + esc(CL.busca) + '"><div class="seg">' +
-      [['todos', 'Todos'], ['vuelven', 'Vuelven'], ['gratis', 'Con gratis'], ['perdidos', '+45 días sin venir']].map(function(f){ return '<button data-a="f" data-f="' + f[0] + '" class="' + (CL.filtro === f[0] ? 'on' : '') + '">' + f[1] + '</button>'; }).join('') + '</div></div>' +
-      '<div class="card"><div class="rows" id="cl-rows"></div></div><div id="cl-sel"></div>';
+      [['todos', 'Todos'], ['vuelven', 'Vuelven'], ['gratis', 'Con gratis'], ['cumple', 'Cumplen este mes'], ['perdidos', '+45 días sin venir']].map(function(f){ return '<button data-a="f" data-f="' + f[0] + '" class="' + (CL.filtro === f[0] ? 'on' : '') + '">' + f[1] + '</button>'; }).join('') + '</div></div>' +
+      cumples() + '<div class="card"><div class="rows" id="cl-rows"></div></div><div id="cl-sel"></div>';
     main.innerHTML = html;
     function filtrados(){
       var b = CL.busca.toLowerCase(), bd = K.digits(CL.busca);
@@ -529,6 +558,7 @@
         if (CL.filtro === 'vuelven' && c.visitas < 2) return false;
         if (CL.filtro === 'gratis' && !c.disp) return false;
         if (CL.filtro === 'perdidos' && !(c.ultima && c.ultima < lim45)) return false;
+        if (CL.filtro === 'cumple' && !cumpleMes(c.fecha_nacimiento)) return false;
         if (!b) return true;
         return c.nombre.toLowerCase().indexOf(b) > -1 || (bd && ((c.dni || '').indexOf(bd) > -1 || (c.telefono || '').indexOf(bd) > -1));
       });
@@ -540,7 +570,7 @@
           var s = c.validos % m, pr = ''; for (var i = 0; i < m; i++) pr += '<i class="' + (i < s ? 'on' : '') + '"></i>';
           return '<div class="row"><input type="checkbox" class="chk" data-sel="' + c.id + '"' + (CL.sel[c.id] ? ' checked' : '') + ' aria-label="Seleccionar ' + esc(c.nombre) + '">' +
             '<div class="grow"><b>' + esc(c.nombre) + '</b><small>DNI ' + esc(c.dni) + (c.telefono ? ' · ' + esc(c.telefono) : '') + '</small>' +
-            '<small>' + (c.visitas ? c.visitas + ' visita' + (c.visitas == 1 ? '' : 's') + ' · última ' + K.short(c.ultima) : 'Todavía sin visitas') + (c.ausencias ? ' · faltó ' + c.ausencias : '') + (c.referidos ? ' · trajo ' + c.referidos + (c.referidos == 1 ? ' amigo' : ' amigos') : '') + '</small>' +
+            '<small>' + (c.visitas ? c.visitas + ' visita' + (c.visitas == 1 ? '' : 's') + ' · última ' + K.short(c.ultima) : 'Todavía sin visitas') + (c.ausencias ? ' · faltó ' + c.ausencias : '') + (c.referidos ? ' · trajo ' + c.referidos + (c.referidos == 1 ? ' amigo' : ' amigos') : '') + (c.fecha_nacimiento ? ' · 🎂 ' + cumpleTxt(c.fecha_nacimiento) : '') + '</small>' +
             (c.disp ? '<span class="chip solid" style="margin-top:5px">🎁 ' + (c.disp > 1 ? c.disp + ' cortes gratis' : 'Corte gratis') + '</span>' : '<div class="prog" title="' + s + ' de ' + m + ' sellos">' + pr + '</div>') + '</div>' +
             '<div class="acts">' + (c.telefono ? '<a class="btn btn-wa btn-xs" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgTarjeta(c, c)) + '">' + ic('wa') + 'Tarjeta</a>' : '') +
             '<button class="btn btn-ghost btn-xs" data-a="ficha" data-id="' + c.id + '">Ficha</button></div></div>';
@@ -578,12 +608,12 @@
     setTimeout(function(){ window.print(); setTimeout(fin, 1500); }, 150);
   }
   function nuevoCliente(){
-    modal({ title: 'Nuevo cliente', body: '<div class="fgrid">' + fld('DNI', 'dni', '', { attrs: ' inputmode="numeric"' }) + fld('Nombre y apellido', 'nombre', '') + fld('WhatsApp', 'tel', '', { type: 'tel' }) + fld('Nota', 'nota', '') + '</div>',
+    modal({ title: 'Nuevo cliente', body: '<div class="fgrid">' + fld('DNI', 'dni', '', { attrs: ' inputmode="numeric"' }) + fld('Nombre y apellido', 'nombre', '') + fld('WhatsApp', 'tel', '', { type: 'tel' }) + fld('Fecha de nacimiento', 'nac', '', { type: 'date' }) + fld('Nota', 'nota', '', { full: true }) + '</div>',
       onOk: async function(w){
         var dni = K.digits(w.querySelector('[name=dni]').value), nom = w.querySelector('[name=nombre]').value.trim().replace(/\s+/g, ' ');
         if (dni.length < 7 || dni.length > 9) throw new Error('Revisá el DNI'); if (nom.length < 3) throw new Error('Escribí nombre y apellido');
         var ex = await q(sb.from('clientes').select('id').eq('dni', dni).maybeSingle()); if (ex) throw new Error('Ya hay un cliente con ese DNI');
-        await q(sb.from('clientes').insert({ dni: dni, nombre: nom, telefono: K.digits(w.querySelector('[name=tel]').value) || null, nota: w.querySelector('[name=nota]').value.trim() || null }));
+        await q(sb.from('clientes').insert({ dni: dni, nombre: nom, telefono: K.digits(w.querySelector('[name=tel]').value) || null, fecha_nacimiento: w.querySelector('[name=nac]').value || null, nota: w.querySelector('[name=nota]').value.trim() || null }));
         toast('Cliente guardado'); refrescar();
       } });
   }
@@ -596,10 +626,11 @@
         '<div class="grid2" style="align-items:start"><div>' +
           '<div class="mini" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div><small>Visitas</small><b>' + r.visitas + '</b></div><div><small>Sellos</small><b>' + s + '/' + m + '</b></div><div><small>Referidos</small><b>' + ss.length + '</b></div><div><small>Gratis</small><b>' + gr + '</b></div></div>' +
           '<p style="margin:-2px 0 14px"><button type="button" class="btn btn-ghost btn-xs" id="fc-ref">' + ic('plus') + 'Sumar sello por referido</button></p>' +
-          fld('Nombre y apellido', 'nombre', c.nombre) + '<div class="fgrid">' + fld('DNI', 'dni', c.dni, { attrs: ' inputmode="numeric"' }) + fld('WhatsApp', 'tel', c.telefono, { type: 'tel' }) + '</div>' + fld('Nota', 'nota', c.nota, { area: true }) +
+          fld('Nombre y apellido', 'nombre', c.nombre) + '<div class="fgrid">' + fld('DNI', 'dni', c.dni, { attrs: ' inputmode="numeric"' }) + fld('WhatsApp', 'tel', c.telefono, { type: 'tel' }) + '</div>' + fld('Fecha de nacimiento', 'nac', c.fecha_nacimiento, { type: 'date' }) + fld('Nota', 'nota', c.nota, { area: true }) +
         '</div><div style="text-align:center"><div class="qrbox">' + qrSvg(linkTarjeta(c)) + '</div>' +
           '<p style="font-size:12.5px;color:var(--muted);margin:10px 0;word-break:break-all">' + esc(linkTarjeta(c)) + '</p>' +
           '<div style="display:grid;gap:8px">' + (c.telefono ? '<a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgTarjeta(c, r)) + '">' + ic('wa') + 'Mandar tarjeta</a>' : '') +
+          (c.telefono && c.fecha_nacimiento && diasAlCumple(c.fecha_nacimiento) <= 7 ? '<a class="btn btn-ghost btn-sm" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgCumple(c)) + '">🎂 Saludar por el cumple</a>' : '') +
           '<button type="button" class="btn btn-ghost btn-sm" id="fc-qr">' + ic('download') + 'Imprimir QR</button><button type="button" class="btn btn-ghost btn-sm" id="fc-copy">Copiar link</button></div></div></div>' +
         '<h3 style="font-size:15px;margin:20px 0 6px">Historial</h3><div class="rows">' + (ts.length ? ts.map(function(t){
           var e = ESTADOS[t.estado] || [t.estado, ''];
@@ -621,7 +652,7 @@
         onOk: async function(w){
           var dni = K.digits(w.querySelector('[name=dni]').value), nom = w.querySelector('[name=nombre]').value.trim();
           if (dni.length < 7 || dni.length > 9) throw new Error('Revisá el DNI'); if (nom.length < 3) throw new Error('Escribí nombre y apellido');
-          await q(sb.from('clientes').update({ dni: dni, nombre: nom, telefono: K.digits(w.querySelector('[name=tel]').value) || null, nota: w.querySelector('[name=nota]').value.trim() || null }).eq('id', c.id));
+          await q(sb.from('clientes').update({ dni: dni, nombre: nom, telefono: K.digits(w.querySelector('[name=tel]').value) || null, fecha_nacimiento: w.querySelector('[name=nac]').value || null, nota: w.querySelector('[name=nota]').value.trim() || null }).eq('id', c.id));
           toast('Datos guardados'); if (vista === 'clientes') refrescar();
         } });
     } catch(e){ fallo(e); }
@@ -866,6 +897,7 @@
       fld('Intervalo entre horarios (min)', 'paso', tu.paso || 20, { select: opts([[10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min']], tu.paso || 20) }) +
       chk('Pedir seña en TODAS las reservas', 'sg', sg.activa) + '<div class="fgrid">' + fld('Seña', 'sgtipo', '', { select: opts([['pct', 'Porcentaje'], ['monto', 'Monto fijo']], sg.tipo || 'pct') }) + fld('Valor', 'sgvalor', sg.valor || 50, { type: 'number', attrs: ' min="0"' }) + '</div>' +
       fld('Cortes para el corte gratis (Club Kairo)', 'fid', meta(), { type: 'number', attrs: ' min="2" max="20"' }) +
+      fld('Regalo de cumpleaños', 'regalo', (D.config.cumpleanos || {}).regalo || '', { attrs: ' placeholder="Ej: un corte gratis, 20% de descuento"', hint: 'Se ve en la reserva, en la tarjeta del cliente y en el saludo. Vacío = solo saludo.' }) +
       '<button class="btn btn-primary btn-sm" data-a="cfg-guardar">Guardar</button></div>' +
       '<div class="card"><h2>Datos de la barbería</h2>' + fld('WhatsApp de la barbería', 'wa', ng.whatsapp || K.CFG.whatsapp, { type: 'tel', hint: 'Con 549 adelante, ej. 5493329664453.' }) +
       fld('Dirección', 'dir', ng.direccion || K.CFG.direccion) + fld('Ciudad', 'ciu', ng.ciudad || K.CFG.ciudad) + fld('Instagram (sin @)', 'ig', ng.instagram || K.CFG.instagram) +
@@ -894,7 +926,8 @@
           await q(sb.from('config').upsert([
             { clave: 'turnos', valor: { paso: +val('paso'), dias_adelante: Math.min(120, Math.max(1, dias || 45)), minutos_pago: Math.min(120, Math.max(5, mp || 20)) } },
             { clave: 'sena_general', valor: { activa: val('sg'), tipo: val('sgtipo'), valor: num(val('sgvalor')) } },
-            { clave: 'fidelidad', valor: { cortes: fid } }]));
+            { clave: 'fidelidad', valor: { cortes: fid } },
+            { clave: 'cumpleanos', valor: { activo: !!val('regalo').trim(), regalo: val('regalo').trim() } }]));
           toast('Guardado'); refrescar();
         }
         else if (a === 'neg-guardar') {

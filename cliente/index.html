@@ -15,11 +15,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/site.css?v=2">
+<link rel="stylesheet" href="/css/site.css?v=3">
 </head>
 <body>
 <main class="tj" id="tj"><div class="cal-load"><div class="spin"></div>Buscando tu tarjeta…</div></main>
-<script src="/js/kairo.js?v=2"></script>
+<script src="/js/kairo.js?v=3"></script>
 <script>
 (function(){
   var K = window.KAIRO, el = document.getElementById('tj'), tok = new URLSearchParams(location.search).get('t') || '';
@@ -36,6 +36,7 @@
     h += '<i class="gift">' + ic('scissors') + '<small>Gratis</small></i>';
     el.innerHTML = '<div class="club-card"><div class="cc-top"><img src="/img/logo-white.png" alt="Kairo" width="952" height="107"><span>Club Kairo</span></div>' +
       '<div class="cc-stamps">' + h + '</div><div class="cc-foot"><span><small>Socio</small><b>' + K.esc(t.nombre) + '</b></span><span><small>Cortes</small><b>' + t.cortes + '</b></span></div></div>' +
+      (t.cumple && t.regalo ? '<div class="tj-gift">' + ic('gift') + '<div><b>¡Feliz cumple, ' + K.esc(t.nombre) + '! 🎂</b><br><span style="color:var(--muted)">Este mes te regalamos ' + K.esc(t.regalo) + '. Avisanos cuando reserves.</span></div></div>' : '') +
       (t.gratis ? '<div class="tj-gift">' + ic('gift') + '<div><b>¡Tenés ' + (t.gratis > 1 ? t.gratis + ' cortes gratis' : 'un corte gratis') + '!</b><br><span class="muted" style="color:var(--muted)">Avisanos cuando vengas y lo usás.</span></div></div>' : '') +
       '<h1>' + (t.gratis ? 'Tu próximo <span class="out">corre por nuestra cuenta.</span>' : 'Te ' + (faltan === 1 ? 'falta' : 'faltan') + ' <span class="out">' + faltan + ' corte' + (faltan === 1 ? '' : 's') + '.</span>') + '</h1>' +
       '<p class="lead">Cada ' + t.meta + ' cortes en Kairo Studio Barbería, uno de regalo. Los sellos se suman solos cuando te atendemos, y si traés a un amigo, sumás uno extra.' +

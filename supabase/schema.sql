@@ -72,6 +72,8 @@ create table if not exists public.clientes (
   creado timestamptz not null default now()
 );
 
+alter table public.clientes add column if not exists fecha_nacimiento date;   -- para el regalo de cumpleaños
+
 create table if not exists public.turnos (
   id uuid primary key default gen_random_uuid(),
   fecha date not null,
@@ -198,9 +200,10 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ---------- Reservar desde la web ----------
+drop function if exists public.reservar(uuid, uuid, date, int, text, text, text, text);
 create or replace function public.reservar(
   p_barbero uuid, p_servicio uuid, p_fecha date, p_hora int,
-  p_dni text, p_nombre text, p_telefono text, p_nota text default null)
+  p_dni text, p_nombre text, p_telefono text, p_nota text default null, p_nacimiento date default null)
 returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -215,6 +218,7 @@ begin
   if length(v_dni) < 7 or length(v_dni) > 9 then raise exception 'Revisá el DNI: tiene que tener 7 u 8 números.'; end if;
   if length(v_nombre) < 3 or position(' ' in v_nombre) = 0 then raise exception 'Escribí tu nombre y apellido.'; end if;
   if length(v_tel) < 8 or length(v_tel) > 15 then raise exception 'Revisá el número de WhatsApp.'; end if;
+  if p_nacimiento is not null and (p_nacimiento > public.hoy_ar() - 365 * 3 or p_nacimiento < date '1920-01-01') then raise exception 'Revisá tu fecha de nacimiento.'; end if;
 
   select * into s from public.servicios where id = p_servicio and activo;
   if not found then raise exception 'Ese servicio no está disponible.'; end if;
@@ -248,8 +252,9 @@ begin
   limit 1;
   if v_barbero is null then raise exception 'Ese horario se acaba de ocupar. Elegí otro, por favor.'; end if;
 
-  insert into public.clientes (dni, nombre, telefono) values (v_dni, v_nombre, v_tel)
-  on conflict (dni) do update set telefono = coalesce(public.clientes.telefono, excluded.telefono)
+  insert into public.clientes (dni, nombre, telefono, fecha_nacimiento) values (v_dni, v_nombre, v_tel, p_nacimiento)
+  on conflict (dni) do update set telefono = coalesce(public.clientes.telefono, excluded.telefono),
+    fecha_nacimiento = coalesce(public.clientes.fecha_nacimiento, excluded.fecha_nacimiento)
   returning id into v_cliente;
 
   -- ¿Este día pide seña por Mercado Pago?
@@ -310,7 +315,9 @@ begin
     and t.estado in ('reservado','confirmado') order by t.fecha, t.hora limit 1;
   return jsonb_build_object('nombre', split_part(c.nombre, ' ', 1), 'meta', meta,
     'sellos', validos % meta, 'cortes', validos - extra, 'referidos', extra,
-    'gratis', greatest(validos / meta - usados, 0), 'visitas', coalesce(visitas, '[]'::jsonb), 'proximo', prox);
+    'gratis', greatest(validos / meta - usados, 0), 'visitas', coalesce(visitas, '[]'::jsonb), 'proximo', prox,
+    'cumple', c.fecha_nacimiento is not null and extract(month from c.fecha_nacimiento) = extract(month from public.hoy_ar()),
+    'regalo', (select valor ->> 'regalo' from public.config where clave = 'cumpleanos' and coalesce((valor ->> 'activo')::boolean, true)));
 end $$;
 
 -- Lo llama solo el servidor (api/mp-webhook) cuando Mercado Pago aprueba el pago de la seña.
@@ -345,7 +352,8 @@ select c.id, c.dni, c.nombre, c.telefono, c.token, c.nota, c.creado,
   count(t.id) filter (where t.estado = 'ausente') as ausencias,
   max(t.fecha) filter (where t.estado = 'atendido') as ultima,
   min(t.fecha) filter (where t.estado = 'atendido') as primera,
-  coalesce((select count(*) from public.sellos x where x.cliente_id = c.id), 0) as referidos
+  coalesce((select count(*) from public.sellos x where x.cliente_id = c.id), 0) as referidos,
+  c.fecha_nacimiento
 from public.clientes c
 left join public.turnos t on t.cliente_id = c.id
 left join public.servicios s on s.id = t.servicio_id
@@ -389,7 +397,7 @@ grant select on public.clientes_resumen to authenticated;
 revoke all on function public.confirmar_pago(uuid, text, numeric, text) from public, anon, authenticated;
 grant execute on function public.confirmar_pago(uuid, text, numeric, text) to service_role;
 grant execute on function public.es_admin(), public.bloques_del_dia(date), public.agenda_publica(date, date),
-  public.reservar(uuid, uuid, date, int, text, text, text, text), public.turno_publico(uuid), public.tarjeta(text)
+  public.reservar(uuid, uuid, date, int, text, text, text, text, date), public.turno_publico(uuid), public.tarjeta(text)
   to anon, authenticated;
 
 -- ---------- Fotos (barberos y servicios) ----------
@@ -406,7 +414,8 @@ insert into public.config (clave, valor) values
   ('negocio', '{"nombre":"Kairo Studio Barbería","whatsapp":"5493329664453","direccion":"Av. San Martín 1846","ciudad":"Baradero","instagram":"morri.barber"}'),
   ('fidelidad', '{"cortes":6}'),
   ('sena_general', '{"activa":false,"tipo":"pct","valor":50}'),
-  ('turnos', '{"paso":20,"dias_adelante":45,"minutos_pago":20}')
+  ('turnos', '{"paso":20,"dias_adelante":45,"minutos_pago":20}'),
+  ('cumpleanos', '{"activo":true,"regalo":"un corte gratis"}')
 on conflict (clave) do nothing;
 
 insert into public.barberos (nombre, apodo, porcentaje, orden)

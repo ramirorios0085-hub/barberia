@@ -27,7 +27,7 @@
   K.nice = function(s){ var d = K.parse(s); return DAYS[d.getDay()] + ' ' + d.getDate() + ' de ' + MONTHS[d.getMonth()]; };
   K.short = function(s){ var d = K.parse(s); return d.getDate() + '/' + (d.getMonth() + 1); };
   K.cap = function(s){ s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
-  K.money = function(n){ return '$' + Math.round(+n || 0).toLocaleString('es-AR'); };
+  K.money = function(n){ n = Math.round(+n || 0); return (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('es-AR'); };
   K.esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   K.digits = function(s){ return String(s || '').replace(/\D/g, ''); };
   K.telWa = function(t){ var d = K.digits(t); if (!d) return ''; if (d.indexOf('54') === 0) return d; d = d.replace(/^0/, '').replace(/^(\d{2,4})15/, '$1'); return '549' + d; };

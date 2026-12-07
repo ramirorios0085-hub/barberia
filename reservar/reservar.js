@@ -146,6 +146,7 @@
     }
   };
 
+  function regalo(){ var c = K.config && K.config.cumpleanos; return c && c.activo !== false && c.regalo ? c.regalo : ''; }
   function guardado(){ try { return JSON.parse(localStorage.getItem('kairo:cliente')) || {}; } catch(e){ return {}; } }
   R.datos = function(){
     var s = svc(), g = guardado(), sena = K.sena(S.fecha, +s.precio), b = S.barbero ? barb(S.barbero) : null;
@@ -154,6 +155,7 @@
       '<div class="field"><label for="f-dni">DNI</label><input id="f-dni" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="Ej: 38123456" value="' + K.esc(g.dni || '') + '" required></div>' +
       '<div class="field"><label for="f-nom">Nombre y apellido</label><input id="f-nom" autocomplete="name" placeholder="Ej: Tomás García" value="' + K.esc(g.nombre || '') + '" required></div>' +
       '<div class="field"><label for="f-tel">Tu WhatsApp</label><input id="f-tel" type="tel" inputmode="tel" autocomplete="tel" placeholder="Ej: 3329 123456" value="' + K.esc(g.tel || '') + '" required><span class="hint">Con código de área, sin 0 ni 15.</span></div>' +
+      '<div class="field"><label for="f-nac">Fecha de nacimiento <small>(opcional)</small></label><input id="f-nac" type="date" max="' + K.addDays(K.now().ds, -365 * 3) + '" min="1920-01-01" value="' + K.esc(g.nac || '') + '"><span class="hint">' + (regalo() ? 'En tu cumple te regalamos ' + K.esc(regalo()) + '.' : 'Para saludarte en tu cumple.') + '</span></div>' +
       '<div class="field"><label for="f-nota">¿Algo para aclarar? <small>(opcional)</small></label><textarea id="f-nota" maxlength="300" placeholder="Ej: traigo foto del corte que quiero"></textarea></div>' +
       '<div class="sum"><dl>' +
         '<div><dt>Barbero</dt><dd>' + K.esc(nombreBarbero(b)) + '</dd></div>' +
@@ -170,7 +172,7 @@
     var f = $('f');
     f.addEventListener('submit', function(e){
       e.preventDefault();
-      var dni = K.digits($('f-dni').value), nom = $('f-nom').value.trim().replace(/\s+/g, ' '), tel = K.digits($('f-tel').value), ok = true;
+      var nac = $('f-nac').value || null, dni = K.digits($('f-dni').value), nom = $('f-nom').value.trim().replace(/\s+/g, ' '), tel = K.digits($('f-tel').value), ok = true;
       [['f-dni', dni.length >= 7 && dni.length <= 8, 'Revisá el DNI: 7 u 8 números.'],
        ['f-nom', nom.length >= 3 && nom.indexOf(' ') > 0, 'Escribí tu nombre y apellido.'],
        ['f-tel', tel.length >= 10 && tel.length <= 13, 'Revisá el número: código de área y número, ej. 3329 123456.']].forEach(function(c){
@@ -180,11 +182,11 @@
         if (!c[1]) { ok = false; fl.insertAdjacentHTML('beforeend', '<span class="msg">' + c[2] + '</span>'); }
       });
       if (!ok) { var first = f.querySelector('.err input'); if (first) first.focus(); return; }
-      try { localStorage.setItem('kairo:cliente', JSON.stringify({ dni: dni, nombre: nom, tel: tel })); } catch(x){}
+      try { localStorage.setItem('kairo:cliente', JSON.stringify({ dni: dni, nombre: nom, tel: tel, nac: nac })); } catch(x){}
       $('f-go').disabled = true; $('f-err').hidden = true;
       cover('Reservando tu turno…', 'Estamos guardando tu horario en la agenda de Kairo.');
       K.rpc('reservar', { p_barbero: S.barbero || null, p_servicio: S.servicio, p_fecha: S.fecha, p_hora: S.hora,
-        p_dni: dni, p_nombre: nom, p_telefono: tel, p_nota: $('f-nota').value.trim() || null })
+        p_dni: dni, p_nombre: nom, p_telefono: tel, p_nota: $('f-nota').value.trim() || null, p_nacimiento: nac })
       .then(function(r){
         if (r.requiere_pago) return pagar(r.id);
         uncover(); listo(Object.assign({ estado: 'reservado', pago_estado: 'no_requiere', nombre: nom }, r));
