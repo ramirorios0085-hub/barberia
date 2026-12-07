@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Panel · Kairo Studio Barbería</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="/img/favicon.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<link rel="manifest" href="/panel/manifest.webmanifest">
+<meta name="theme-color" content="#0A0A0A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kairo Panel">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css?v=2">
+<link rel="stylesheet" href="/panel/panel.css?v=2">
+</head>
+<body class="pn">
+
+<!-- Ingreso -->
+<section class="login" id="login" hidden>
+  <form class="login-card" id="login-form" novalidate>
+    <img src="/img/logo-white.png" alt="Kairo" width="952" height="107">
+    <h1>Panel</h1>
+    <p class="muted" id="login-sub">Ingresá con tu mail y contraseña.</p>
+    <div id="login-fields">
+      <div class="field"><label for="l-mail">Mail</label><input id="l-mail" type="email" autocomplete="username" required></div>
+      <div class="field" id="l-pass-f"><label for="l-pass">Contraseña</label><input id="l-pass" type="password" autocomplete="current-password" required></div>
+    </div>
+    <p class="form-err" id="login-err" hidden></p>
+    <button class="btn btn-primary btn-block" type="submit" id="login-go">Ingresar</button>
+    <button class="linkbtn" type="button" id="login-forgot">Olvidé mi contraseña</button>
+  </form>
+  <form class="login-card" id="pass-form" hidden novalidate>
+    <img src="/img/logo-white.png" alt="Kairo" width="952" height="107">
+    <h1>Tu contraseña</h1>
+    <p class="muted">Elegí la contraseña con la que vas a entrar al panel (mínimo 8 caracteres).</p>
+    <div class="field"><label for="p-new">Contraseña nueva</label><input id="p-new" type="password" autocomplete="new-password" minlength="8" required></div>
+    <p class="form-err" id="pass-err" hidden></p>
+    <button class="btn btn-primary btn-block" type="submit">Guardar y entrar</button>
+  </form>
+</section>
+
+<!-- App -->
+<div class="app" id="app" hidden>
+  <aside class="side">
+    <a href="/" class="side-logo" target="_blank" rel="noopener" title="Ver la web"><img src="/img/logo-white.png" alt="Kairo" width="952" height="107"></a>
+    <nav class="tabs" id="tabs" aria-label="Secciones">
+      <a href="#agenda" data-v="agenda"><svg aria-hidden="true"><use href="/img/icons.svg#calendar"/></svg>Agenda</a>
+      <a href="#caja" data-v="caja"><svg aria-hidden="true"><use href="/img/icons.svg#cash"/></svg>Caja</a>
+      <a href="#clientes" data-v="clientes"><svg aria-hidden="true"><use href="/img/icons.svg#people"/></svg>Clientes</a>
+      <a href="#gastos" data-v="gastos"><svg aria-hidden="true"><use href="/img/icons.svg#card"/></svg>Gastos</a>
+      <a href="#stock" data-v="stock"><svg aria-hidden="true"><use href="/img/icons.svg#bag"/></svg>Stock</a>
+      <a href="#barberos" data-v="barberos"><svg aria-hidden="true"><use href="/img/icons.svg#user"/></svg>Barberos</a>
+      <a href="#ajustes" data-v="ajustes"><svg aria-hidden="true"><use href="/img/icons.svg#gear"/></svg>Ajustes</a>
+    </nav>
+    <div class="side-foot"><span id="who"></span><button type="button" class="linkbtn" id="logout">Salir</button></div>
+  </aside>
+  <main class="main" id="main"></main>
+  <button type="button" class="fab-add" id="fab-add"><svg aria-hidden="true"><use href="/img/icons.svg#plus"/></svg><span>Turno</span></button>
+</div>
+
+<div class="boot" id="boot"><div class="spin"></div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div id="print" class="print-area" aria-hidden="true"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"></script>
+<script src="/js/kairo.js?v=2"></script>
+<script src="/panel/panel.js?v=2"></script>
+</body>
+</html>

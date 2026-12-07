@@ -1,0 +1,446 @@
+-- =====================================================================
+--  Kairo Studio Barbería · base de datos (Supabase)
+--  Pegá TODO este archivo en Supabase → SQL Editor → Run.
+--  Se puede volver a correr: no borra datos ni duplica lo cargado.
+--
+--  ANTES DE CORRER: cambiá el mail de la última sección ("ADMINISTRADORES")
+--  por el mail con el que Ramiro va a entrar al panel.
+-- =====================================================================
+
+-- ---------- Tablas ----------
+create table if not exists public.admins (
+  email text primary key
+);
+
+create table if not exists public.config (
+  clave text primary key,
+  valor jsonb not null
+);
+
+create table if not exists public.barberos (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null,
+  apodo text,
+  foto_url text,
+  telefono text,
+  porcentaje numeric not null default 50,     -- % del corte que le corresponde al barbero
+  activo boolean not null default true,
+  orden int not null default 0,
+  creado timestamptz not null default now()
+);
+
+create table if not exists public.servicios (
+  id uuid primary key default gen_random_uuid(),
+  nombre text not null,
+  descripcion text,
+  duracion int not null default 40,           -- minutos
+  precio numeric not null default 0,
+  foto_url text,
+  cuenta_fidelidad boolean not null default true,  -- suma para el corte gratis
+  activo boolean not null default true,
+  orden int not null default 0
+);
+
+-- Horario semanal: un renglón por franja. dia: 0 domingo … 6 sábado. desde/hasta en minutos (540 = 9:00).
+create table if not exists public.horarios (
+  id bigserial primary key,
+  dia smallint not null check (dia between 0 and 6),
+  desde int not null check (desde between 0 and 1440),
+  hasta int not null check (hasta between 0 and 1440),
+  check (hasta > desde)
+);
+
+-- Fechas especiales: feriados, fiestas, días con seña.
+-- cerrado = no se trabaja. bloques = horario distinto ese día (ej. [[480,1200]] = 8 a 20); null = horario normal del día.
+create table if not exists public.fechas_especiales (
+  fecha date primary key,
+  cerrado boolean not null default false,
+  bloques jsonb,
+  requiere_pago boolean not null default false,
+  sena_tipo text not null default 'pct' check (sena_tipo in ('pct','monto')),
+  sena_valor numeric not null default 50,
+  nota text
+);
+
+create table if not exists public.clientes (
+  id uuid primary key default gen_random_uuid(),
+  dni text not null unique,
+  nombre text not null,
+  telefono text,
+  token text not null unique default substr(replace(gen_random_uuid()::text, '-', ''), 1, 20),
+  nota text,
+  creado timestamptz not null default now()
+);
+
+create table if not exists public.turnos (
+  id uuid primary key default gen_random_uuid(),
+  fecha date not null,
+  hora int not null,                 -- minutos desde las 00:00
+  duracion int not null,
+  barbero_id uuid references public.barberos(id) on delete set null,
+  servicio_id uuid references public.servicios(id) on delete set null,
+  servicio_nombre text,
+  cliente_id uuid references public.clientes(id) on delete set null,
+  nombre text,
+  telefono text,
+  precio numeric not null default 0,
+  estado text not null default 'reservado'
+    check (estado in ('pendiente_pago','reservado','confirmado','atendido','ausente','cancelado')),
+  origen text not null default 'web' check (origen in ('web','panel')),
+  requiere_pago boolean not null default false,
+  sena numeric not null default 0,
+  pago_estado text not null default 'no_requiere'
+    check (pago_estado in ('no_requiere','pendiente','aprobado','rechazado')),
+  mp_payment_id text,
+  gratis boolean not null default false,       -- se usó el corte gratis de la tarjeta
+  cobrado numeric,                              -- lo que se cobró en el local
+  medio_pago text,
+  nota text,
+  creado timestamptz not null default now()
+);
+create index if not exists turnos_fecha_idx on public.turnos (fecha, barbero_id);
+create index if not exists turnos_cliente_idx on public.turnos (cliente_id);
+
+-- Sellos extra del Club Kairo que carga Ramiro a mano (ej. el cliente trajo a un amigo).
+create table if not exists public.sellos (
+  id bigserial primary key,
+  cliente_id uuid not null references public.clientes(id) on delete cascade,
+  motivo text not null default 'referido',
+  referido_id uuid references public.clientes(id) on delete set null,   -- a quién trajo
+  nota text,
+  creado timestamptz not null default now()
+);
+create index if not exists sellos_cliente_idx on public.sellos (cliente_id);
+
+create table if not exists public.caja (
+  id bigserial primary key,
+  fecha date not null default (now() at time zone 'America/Argentina/Buenos_Aires')::date,
+  tipo text not null check (tipo in ('ingreso','egreso')),
+  concepto text not null,
+  monto numeric not null check (monto >= 0),
+  medio text not null default 'efectivo',
+  turno_id uuid references public.turnos(id) on delete set null,
+  barbero_id uuid references public.barberos(id) on delete set null,
+  creado timestamptz not null default now()
+);
+create index if not exists caja_fecha_idx on public.caja (fecha);
+
+create table if not exists public.gastos (
+  id bigserial primary key,
+  fecha date not null default (now() at time zone 'America/Argentina/Buenos_Aires')::date,
+  tipo text not null check (tipo in ('fijo','variable')),
+  categoria text,
+  concepto text not null,
+  monto numeric not null check (monto >= 0),
+  pagado boolean not null default true,
+  creado timestamptz not null default now()
+);
+create index if not exists gastos_fecha_idx on public.gastos (fecha);
+
+create table if not exists public.productos (
+  id bigserial primary key,
+  nombre text not null,
+  categoria text,
+  stock int not null default 0,
+  stock_min int not null default 0,
+  costo numeric not null default 0,
+  precio numeric not null default 0,
+  activo boolean not null default true,
+  creado timestamptz not null default now()
+);
+
+-- ---------- Funciones auxiliares ----------
+create or replace function public.es_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.admins a
+                 where lower(a.email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+$$;
+
+create or replace function public.hoy_ar() returns date
+language sql stable as $$ select (now() at time zone 'America/Argentina/Buenos_Aires')::date $$;
+
+create or replace function public.minuto_ar() returns int
+language sql stable as $$
+  select (extract(hour from (now() at time zone 'America/Argentina/Buenos_Aires')) * 60
+        + extract(minute from (now() at time zone 'America/Argentina/Buenos_Aires')))::int
+$$;
+
+-- Franjas de atención de un día, teniendo en cuenta las fechas especiales. Devuelve [[desde,hasta],…]
+create or replace function public.bloques_del_dia(f date) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare fe public.fechas_especiales;
+begin
+  select * into fe from public.fechas_especiales where fecha = f;
+  if found then
+    if fe.cerrado then return '[]'::jsonb; end if;
+    if fe.bloques is not null and jsonb_array_length(fe.bloques) > 0 then return fe.bloques; end if;
+  end if;
+  return coalesce((select jsonb_agg(jsonb_build_array(desde, hasta) order by desde)
+                   from public.horarios where dia = extract(dow from f)::int), '[]'::jsonb);
+end $$;
+
+-- Un turno "ocupa" lugar salvo que esté cancelado o que sea un pago pendiente que venció.
+create or replace function public.turno_activo(t public.turnos) returns boolean
+language sql stable as $$
+  select t.estado <> 'cancelado'
+     and not (t.estado = 'pendiente_pago' and t.pago_estado <> 'aprobado'
+              and t.creado < now() - make_interval(mins => coalesce(
+                (select (valor ->> 'minutos_pago')::int from public.config where clave = 'turnos'), 20)))
+$$;
+
+-- Horarios tomados (sin datos personales) para que la web muestre solo lo libre.
+create or replace function public.agenda_publica(desde date, hasta date)
+returns table (fecha date, hora int, duracion int, barbero_id uuid)
+language sql stable security definer set search_path = public as $$
+  select t.fecha, t.hora, t.duracion, t.barbero_id
+  from public.turnos t
+  where t.fecha between desde and least(hasta, desde + 120) and public.turno_activo(t)
+$$;
+
+-- ---------- Reservar desde la web ----------
+create or replace function public.reservar(
+  p_barbero uuid, p_servicio uuid, p_fecha date, p_hora int,
+  p_dni text, p_nombre text, p_telefono text, p_nota text default null)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare
+  s public.servicios; fe public.fechas_especiales; cfg jsonb; sg jsonb;
+  v_dni text := regexp_replace(coalesce(p_dni, ''), '\D', '', 'g');
+  v_tel text := regexp_replace(coalesce(p_telefono, ''), '\D', '', 'g');
+  v_nombre text := btrim(regexp_replace(coalesce(p_nombre, ''), '\s+', ' ', 'g'));
+  v_bloques jsonb; v_ok boolean := false; b jsonb;
+  v_barbero uuid; v_cliente uuid; v_req boolean := false; v_sena numeric := 0;
+  v_tipo text; v_valor numeric; v_id uuid; v_dias int; v_bnombre text;
+begin
+  if length(v_dni) < 7 or length(v_dni) > 9 then raise exception 'Revisá el DNI: tiene que tener 7 u 8 números.'; end if;
+  if length(v_nombre) < 3 or position(' ' in v_nombre) = 0 then raise exception 'Escribí tu nombre y apellido.'; end if;
+  if length(v_tel) < 8 or length(v_tel) > 15 then raise exception 'Revisá el número de WhatsApp.'; end if;
+
+  select * into s from public.servicios where id = p_servicio and activo;
+  if not found then raise exception 'Ese servicio no está disponible.'; end if;
+
+  select valor into cfg from public.config where clave = 'turnos';
+  v_dias := coalesce((cfg ->> 'dias_adelante')::int, 45);
+  if p_fecha < public.hoy_ar() or p_fecha > public.hoy_ar() + v_dias then raise exception 'Elegí una fecha dentro de los próximos % días.', v_dias; end if;
+  if p_fecha = public.hoy_ar() and p_hora <= public.minuto_ar() then raise exception 'Ese horario ya pasó. Elegí otro.'; end if;
+
+  v_bloques := public.bloques_del_dia(p_fecha);
+  for b in select * from jsonb_array_elements(v_bloques) loop
+    if p_hora >= (b ->> 0)::int and p_hora + s.duracion <= (b ->> 1)::int then v_ok := true; end if;
+  end loop;
+  if not v_ok then raise exception 'Ese día y horario la barbería no atiende.'; end if;
+
+  -- evita que dos personas tomen el mismo horario al mismo tiempo
+  perform pg_advisory_xact_lock(hashtext('kairo-' || p_fecha::text));
+
+  if (select count(*) from public.turnos t join public.clientes c on c.id = t.cliente_id
+      where c.dni = v_dni and t.fecha >= public.hoy_ar() and t.estado in ('reservado','confirmado','pendiente_pago')
+        and public.turno_activo(t)) >= 2 then
+    raise exception 'Ya tenés 2 turnos reservados. Si querés otro, escribinos por WhatsApp.';
+  end if;
+
+  select x.id, x.nombre into v_barbero, v_bnombre from public.barberos x
+  where x.activo and (p_barbero is null or x.id = p_barbero)
+    and not exists (select 1 from public.turnos t
+                    where t.barbero_id = x.id and t.fecha = p_fecha and public.turno_activo(t)
+                      and t.hora < p_hora + s.duracion and t.hora + t.duracion > p_hora)
+  order by (select count(*) from public.turnos t where t.barbero_id = x.id and t.fecha = p_fecha and public.turno_activo(t)), x.orden
+  limit 1;
+  if v_barbero is null then raise exception 'Ese horario se acaba de ocupar. Elegí otro, por favor.'; end if;
+
+  insert into public.clientes (dni, nombre, telefono) values (v_dni, v_nombre, v_tel)
+  on conflict (dni) do update set telefono = coalesce(public.clientes.telefono, excluded.telefono)
+  returning id into v_cliente;
+
+  -- ¿Este día pide seña por Mercado Pago?
+  select * into fe from public.fechas_especiales where fecha = p_fecha;
+  select valor into sg from public.config where clave = 'sena_general';
+  if found and fe.requiere_pago then
+    v_req := true; v_tipo := fe.sena_tipo; v_valor := fe.sena_valor;
+  elsif coalesce((sg ->> 'activa')::boolean, false) then
+    v_req := true; v_tipo := coalesce(sg ->> 'tipo', 'pct'); v_valor := coalesce((sg ->> 'valor')::numeric, 50);
+  end if;
+  if v_req then
+    v_sena := case when v_tipo = 'monto' then least(v_valor, s.precio) else round(s.precio * v_valor / 100) end;
+    if v_sena <= 0 then v_req := false; v_sena := 0; end if;
+  end if;
+
+  insert into public.turnos (fecha, hora, duracion, barbero_id, servicio_id, servicio_nombre, cliente_id, nombre, telefono,
+                             precio, estado, origen, requiere_pago, sena, pago_estado, nota)
+  values (p_fecha, p_hora, s.duracion, v_barbero, s.id, s.nombre, v_cliente, v_nombre, v_tel,
+          s.precio, case when v_req then 'pendiente_pago' else 'reservado' end, 'web', v_req, v_sena,
+          case when v_req then 'pendiente' else 'no_requiere' end, nullif(btrim(coalesce(p_nota, '')), ''))
+  returning id into v_id;
+
+  return jsonb_build_object('id', v_id, 'barbero', v_bnombre, 'barbero_id', v_barbero, 'fecha', p_fecha, 'hora', p_hora,
+    'duracion', s.duracion, 'servicio', s.nombre, 'precio', s.precio, 'requiere_pago', v_req, 'sena', v_sena);
+end $$;
+
+-- Datos de un turno para la pantalla de confirmación (el id es imposible de adivinar).
+create or replace function public.turno_publico(p_id uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('id', t.id, 'fecha', t.fecha, 'hora', t.hora, 'duracion', t.duracion,
+    'servicio', t.servicio_nombre, 'barbero', b.nombre, 'precio', t.precio, 'nombre', t.nombre,
+    'estado', t.estado, 'requiere_pago', t.requiere_pago, 'sena', t.sena, 'pago_estado', t.pago_estado,
+    'vencido', not public.turno_activo(t))
+  from public.turnos t left join public.barberos b on b.id = t.barbero_id where t.id = p_id
+$$;
+
+-- Tarjeta de fidelidad del cliente (link con token / QR).
+create or replace function public.tarjeta(p_token text) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare c public.clientes; meta int; validos int; usados int; extra int; prox jsonb; visitas jsonb;
+begin
+  select * into c from public.clientes where token = p_token;
+  if not found then return null; end if;
+  meta := coalesce((select (valor ->> 'cortes')::int from public.config where clave = 'fidelidad'), 6);
+  select count(*) filter (where not t.gratis and coalesce(s.cuenta_fidelidad, true)),
+         count(*) filter (where t.gratis)
+    into validos, usados
+  from public.turnos t left join public.servicios s on s.id = t.servicio_id
+  where t.cliente_id = c.id and t.estado = 'atendido';
+  select count(*) into extra from public.sellos where cliente_id = c.id;
+  validos := validos + extra;
+  select jsonb_agg(v order by v ->> 'fecha' desc) into visitas from (
+    select jsonb_build_object('fecha', t.fecha, 'servicio', t.servicio_nombre, 'gratis', t.gratis) v
+    from public.turnos t where t.cliente_id = c.id and t.estado = 'atendido'
+    order by t.fecha desc limit 12) q;
+  select jsonb_build_object('fecha', t.fecha, 'hora', t.hora, 'servicio', t.servicio_nombre) into prox
+  from public.turnos t where t.cliente_id = c.id and t.fecha >= public.hoy_ar()
+    and t.estado in ('reservado','confirmado') order by t.fecha, t.hora limit 1;
+  return jsonb_build_object('nombre', split_part(c.nombre, ' ', 1), 'meta', meta,
+    'sellos', validos % meta, 'cortes', validos - extra, 'referidos', extra,
+    'gratis', greatest(validos / meta - usados, 0), 'visitas', coalesce(visitas, '[]'::jsonb), 'proximo', prox);
+end $$;
+
+-- Lo llama solo el servidor (api/mp-webhook) cuando Mercado Pago aprueba el pago de la seña.
+create or replace function public.confirmar_pago(p_turno uuid, p_payment text, p_monto numeric, p_estado text)
+returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare t public.turnos;
+begin
+  select * into t from public.turnos where id = p_turno for update;
+  if not found then return jsonb_build_object('ok', false, 'motivo', 'turno inexistente'); end if;
+  if t.pago_estado = 'aprobado' then return jsonb_build_object('ok', true, 'ya', true); end if;
+  if p_estado = 'approved' then
+    update public.turnos set pago_estado = 'aprobado', mp_payment_id = p_payment,
+      estado = case when estado in ('pendiente_pago','cancelado') then 'confirmado' else estado end,
+      nota = case when not public.turno_activo(t) then concat_ws(' · ', nota, 'Seña aprobada después de vencida la reserva: revisar el horario') else nota end
+    where id = p_turno;
+    insert into public.caja (fecha, tipo, concepto, monto, medio, turno_id, barbero_id)
+    values (public.hoy_ar(), 'ingreso', 'Seña turno ' || coalesce(t.nombre, ''), p_monto, 'mercadopago', t.id, t.barbero_id);
+  elsif p_estado in ('rejected','cancelled') then
+    update public.turnos set pago_estado = 'rechazado', mp_payment_id = p_payment where id = p_turno;
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Resumen por cliente para el panel (visitas, última vez, fidelidad).
+create or replace view public.clientes_resumen with (security_invoker = true) as
+select c.id, c.dni, c.nombre, c.telefono, c.token, c.nota, c.creado,
+  count(t.id) filter (where t.estado = 'atendido') as visitas,
+  count(t.id) filter (where t.estado = 'atendido' and not t.gratis and coalesce(s.cuenta_fidelidad, true))
+    + coalesce((select count(*) from public.sellos x where x.cliente_id = c.id), 0) as validos,
+  count(t.id) filter (where t.estado = 'atendido' and t.gratis) as gratis_usados,
+  count(t.id) filter (where t.estado = 'ausente') as ausencias,
+  max(t.fecha) filter (where t.estado = 'atendido') as ultima,
+  min(t.fecha) filter (where t.estado = 'atendido') as primera,
+  coalesce((select count(*) from public.sellos x where x.cliente_id = c.id), 0) as referidos
+from public.clientes c
+left join public.turnos t on t.cliente_id = c.id
+left join public.servicios s on s.id = t.servicio_id
+group by c.id;
+
+-- ---------- Seguridad (RLS) ----------
+alter table public.admins enable row level security;
+alter table public.config enable row level security;
+alter table public.barberos enable row level security;
+alter table public.servicios enable row level security;
+alter table public.horarios enable row level security;
+alter table public.fechas_especiales enable row level security;
+alter table public.clientes enable row level security;
+alter table public.turnos enable row level security;
+alter table public.caja enable row level security;
+alter table public.gastos enable row level security;
+alter table public.productos enable row level security;
+alter table public.sellos enable row level security;
+
+do $$
+declare tb text;
+begin
+  -- lectura pública de lo que muestra la web
+  foreach tb in array array['config','barberos','servicios','horarios','fechas_especiales'] loop
+    execute format('drop policy if exists "lectura publica" on public.%I', tb);
+    execute format('create policy "lectura publica" on public.%I for select to anon, authenticated using (true)', tb);
+  end loop;
+  -- el resto, solo el administrador logueado
+  foreach tb in array array['admins','config','barberos','servicios','horarios','fechas_especiales','clientes','turnos','caja','gastos','productos','sellos'] loop
+    execute format('drop policy if exists "admin total" on public.%I', tb);
+    execute format('create policy "admin total" on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', tb);
+  end loop;
+end $$;
+
+grant usage on schema public to anon, authenticated;
+grant select on public.config, public.barberos, public.servicios, public.horarios, public.fechas_especiales to anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+grant select on public.clientes_resumen to authenticated;
+
+revoke all on function public.confirmar_pago(uuid, text, numeric, text) from public, anon, authenticated;
+grant execute on function public.confirmar_pago(uuid, text, numeric, text) to service_role;
+grant execute on function public.es_admin(), public.bloques_del_dia(date), public.agenda_publica(date, date),
+  public.reservar(uuid, uuid, date, int, text, text, text, text), public.turno_publico(uuid), public.tarjeta(text)
+  to anon, authenticated;
+
+-- ---------- Fotos (barberos y servicios) ----------
+insert into storage.buckets (id, name, public) values ('fotos', 'fotos', true) on conflict (id) do nothing;
+drop policy if exists "fotos admin sube" on storage.objects;
+drop policy if exists "fotos admin cambia" on storage.objects;
+drop policy if exists "fotos admin borra" on storage.objects;
+create policy "fotos admin sube" on storage.objects for insert to authenticated with check (bucket_id = 'fotos' and public.es_admin());
+create policy "fotos admin cambia" on storage.objects for update to authenticated using (bucket_id = 'fotos' and public.es_admin());
+create policy "fotos admin borra" on storage.objects for delete to authenticated using (bucket_id = 'fotos' and public.es_admin());
+
+-- ---------- Datos iniciales (solo si está vacío) ----------
+insert into public.config (clave, valor) values
+  ('negocio', '{"nombre":"Kairo Studio Barbería","whatsapp":"5493329664453","direccion":"Av. San Martín 1846","ciudad":"Baradero","instagram":"morri.barber"}'),
+  ('fidelidad', '{"cortes":6}'),
+  ('sena_general', '{"activa":false,"tipo":"pct","valor":50}'),
+  ('turnos', '{"paso":20,"dias_adelante":45,"minutos_pago":20}')
+on conflict (clave) do nothing;
+
+insert into public.barberos (nombre, apodo, porcentaje, orden)
+select * from (values ('Ramiro Rios', 'Morri', 100, 1), ('Fabricio Rios', null, 50, 2)) v(nombre, apodo, porcentaje, orden)
+where not exists (select 1 from public.barberos);
+
+insert into public.servicios (nombre, descripcion, duracion, precio, foto_url, cuenta_fidelidad, orden)
+select * from (values
+  ('Corte', 'Fade, taper, clásico o texturizado. Terminación a navaja y peinado.', 40, 12000, '/img/servicios/corte.webp', true, 1),
+  ('Corte + Barba', 'Corte a elección más perfilado de barba con navaja.', 60, 15000, '/img/servicios/corte-barba.webp', true, 2),
+  ('Barba', 'Rebaje, perfilado y contorno a navaja.', 20, 6000, '/img/servicios/barba.webp', false, 3)
+) v(nombre, descripcion, duracion, precio, foto_url, cuenta_fidelidad, orden)
+where not exists (select 1 from public.servicios);
+
+-- Martes a jueves 9 a 12 y 15 a 20:20 · viernes y sábado 9 a 12 y 14:20 a 21
+insert into public.horarios (dia, desde, hasta)
+select * from (values (2,540,720),(2,900,1220),(3,540,720),(3,900,1220),(4,540,720),(4,900,1220),
+                      (5,540,720),(5,860,1260),(6,540,720),(6,860,1260)) v(dia, desde, hasta)
+where not exists (select 1 from public.horarios);
+
+-- Fiestas: lunes 21 y 28 abierto con horario de martes a jueves; 22-24 y 29-31 de 8 a 20; 25/12 y 1/1 cerrado
+insert into public.fechas_especiales (fecha, cerrado, bloques, nota) values
+  ('2026-12-21', false, '[[540,720],[900,1220]]', 'Lunes de fiestas: abierto'),
+  ('2026-12-22', false, '[[480,1200]]', 'Fiestas: 8 a 20 h'),
+  ('2026-12-23', false, '[[480,1200]]', 'Fiestas: 8 a 20 h'),
+  ('2026-12-24', false, '[[480,1200]]', 'Fiestas: 8 a 20 h'),
+  ('2026-12-25', true,  null, 'Navidad: cerrado'),
+  ('2026-12-28', false, '[[540,720],[900,1220]]', 'Lunes de fiestas: abierto'),
+  ('2026-12-29', false, '[[480,1200]]', 'Fiestas: 8 a 20 h'),
+  ('2026-12-30', false, '[[480,1200]]', 'Fiestas: 8 a 20 h'),
+  ('2026-12-31', false, '[[480,1200]]', 'Fiestas: 8 a 20 h'),
+  ('2027-01-01', true,  null, 'Año nuevo: cerrado')
+on conflict (fecha) do nothing;
+
+-- ---------- ADMINISTRADORES ----------
+-- Cambiá este mail por el de Ramiro (el mismo con el que lo vas a invitar en Authentication → Users).
+insert into public.admins (email) values ('CAMBIAR-POR-EL-MAIL-DE-RAMIRO@gmail.com') on conflict do nothing;

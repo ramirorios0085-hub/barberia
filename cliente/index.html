@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mi tarjeta · Club Kairo | Kairo Studio Barbería</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="description" content="Tu tarjeta del Club Kairo: cada 6 cortes, uno de regalo.">
+<link rel="icon" type="image/png" href="/img/favicon.png">
+<link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+<meta name="theme-color" content="#0A0A0A">
+<meta property="og:title" content="Mi tarjeta del Club Kairo">
+<meta property="og:description" content="Cada 6 cortes, uno de regalo. Kairo Studio Barbería, Baradero.">
+<meta property="og:image" content="https://barberiakairo.com.ar/img/og.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/site.css?v=2">
+</head>
+<body>
+<main class="tj" id="tj"><div class="cal-load"><div class="spin"></div>Buscando tu tarjeta…</div></main>
+<script src="/js/kairo.js?v=2"></script>
+<script>
+(function(){
+  var K = window.KAIRO, el = document.getElementById('tj'), tok = new URLSearchParams(location.search).get('t') || '';
+  function ic(n){ return '<svg aria-hidden="true"><use href="/img/icons.svg#' + n + '"/></svg>'; }
+  function error(msg){
+    el.innerHTML = '<div class="club-card"><div class="cc-top"><img src="/img/logo-white.png" alt="Kairo" width="952" height="107"><span>Club Kairo</span></div></div>' +
+      '<h1>' + msg + '</h1><p class="lead">Escribinos por WhatsApp y te pasamos el link de tu tarjeta.</p><div class="ctas"><a class="btn btn-wa" href="' + K.waLink('Hola! Vengo de la web de Kairo Studio Barbería. Quiero consultar mi tarjeta del Club Kairo.') + '">' + ic('wa') + 'Escribinos</a><a class="btn btn-ghost" href="/">Ir a la web</a></div>';
+  }
+  if (!/^[a-z0-9]{10,40}$/i.test(tok)) return error('No encontramos <span class="out">tu tarjeta.</span>');
+  Promise.all([K.rpc('tarjeta', { p_token: tok }), K.load().catch(function(){})]).then(function(r){
+    var t = r[0]; if (!t) return error('No encontramos <span class="out">tu tarjeta.</span>');
+    var h = '', faltan = t.meta - t.sellos;
+    for (var i = 0; i < t.meta; i++) h += '<i class="' + (i < t.sellos ? 'on' : '') + '">' + (i < t.sellos ? ic('check') : i + 1) + '</i>';
+    h += '<i class="gift">' + ic('scissors') + '<small>Gratis</small></i>';
+    el.innerHTML = '<div class="club-card"><div class="cc-top"><img src="/img/logo-white.png" alt="Kairo" width="952" height="107"><span>Club Kairo</span></div>' +
+      '<div class="cc-stamps">' + h + '</div><div class="cc-foot"><span><small>Socio</small><b>' + K.esc(t.nombre) + '</b></span><span><small>Cortes</small><b>' + t.cortes + '</b></span></div></div>' +
+      (t.gratis ? '<div class="tj-gift">' + ic('gift') + '<div><b>¡Tenés ' + (t.gratis > 1 ? t.gratis + ' cortes gratis' : 'un corte gratis') + '!</b><br><span class="muted" style="color:var(--muted)">Avisanos cuando vengas y lo usás.</span></div></div>' : '') +
+      '<h1>' + (t.gratis ? 'Tu próximo <span class="out">corre por nuestra cuenta.</span>' : 'Te ' + (faltan === 1 ? 'falta' : 'faltan') + ' <span class="out">' + faltan + ' corte' + (faltan === 1 ? '' : 's') + '.</span>') + '</h1>' +
+      '<p class="lead">Cada ' + t.meta + ' cortes en Kairo Studio Barbería, uno de regalo. Los sellos se suman solos cuando te atendemos, y si traés a un amigo, sumás uno extra.' +
+        (t.referidos ? ' <b style="color:var(--ink)">Ya sumaste ' + t.referidos + (t.referidos === 1 ? ' sello por traer a un amigo' : ' sellos por traer amigos') + '.</b>' : '') + '</p>' +
+      (t.proximo ? '<div class="sum"><dl><div><dt>Tu próximo turno</dt><dd>' + K.cap(K.nice(t.proximo.fecha)) + ', ' + K.hm(t.proximo.hora) + ' h</dd></div><div><dt>Servicio</dt><dd>' + K.esc(t.proximo.servicio || '') + '</dd></div></dl></div>' : '') +
+      '<div class="ctas"><a class="btn btn-primary" href="/reservar/">' + (t.proximo ? 'Reservar otro turno' : 'Reservar turno') + ' ' + ic('arrow') + '</a></div>' +
+      (t.visitas.length ? '<h2>Tus últimas visitas</h2><ul class="tj-list">' + t.visitas.map(function(v){ return '<li><b>' + K.cap(K.nice(v.fecha)) + '</b><span>' + K.esc(v.servicio || '') + (v.gratis ? ' · gratis' : '') + '</span></li>'; }).join('') + '</ul>' : '') +
+      '<p style="text-align:center;margin-top:24px"><a href="/" style="color:var(--muted);font-size:14px;text-decoration:underline">barberiakairo.com.ar</a></p>';
+  }).catch(function(){ error('No pudimos cargar <span class="out">tu tarjeta.</span>'); });
+})();
+</script>
+</body>
+</html>
