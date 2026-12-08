@@ -342,6 +342,54 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- ---------- Avisos por Telegram (para Ramiro y los barberos) ----------
+alter table public.turnos add column if not exists avisado boolean not null default false;
+
+-- Telegram conectados al panel. barbero_id null = recibe todos los turnos.
+create table if not exists public.telegram_chats (
+  chat_id bigint primary key,
+  nombre text,
+  barbero_id uuid references public.barberos(id) on delete set null,
+  creado timestamptz not null default now()
+);
+-- Ajustes que no tiene que ver nadie de afuera (código para conectar Telegram, último resumen enviado…)
+create table if not exists public.ajustes_privados (
+  clave text primary key,
+  valor jsonb not null
+);
+
+-- Lo llama solo el servidor: marca el turno como avisado (una sola vez) y devuelve los datos para el aviso.
+create or replace function public.marcar_avisado(p_id uuid) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare t public.turnos; b public.barberos;
+begin
+  update public.turnos set avisado = true
+  where id = p_id and not avisado and estado <> 'cancelado' and (not requiere_pago or pago_estado = 'aprobado')
+  returning * into t;
+  if not found then return null; end if;
+  select * into b from public.barberos where id = t.barbero_id;
+  return jsonb_build_object('id', t.id, 'fecha', t.fecha, 'hora', t.hora, 'duracion', t.duracion, 'servicio', t.servicio_nombre,
+    'barbero', b.nombre, 'barbero_id', t.barbero_id, 'nombre', t.nombre, 'telefono', t.telefono, 'nota', t.nota, 'precio', t.precio,
+    'requiere_pago', t.requiere_pago, 'sena', t.sena, 'pago_estado', t.pago_estado, 'origen', t.origen,
+    'visitas', (select count(*) from public.turnos x where x.cliente_id = t.cliente_id and x.estado = 'atendido'));
+end $$;
+
+-- Lo llama solo el servidor a la mañana: turnos del día, cumpleaños y stock bajo.
+create or replace function public.resumen_diario(p_fecha date) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'turnos', coalesce((select jsonb_agg(jsonb_build_object('hora', t.hora, 'nombre', t.nombre, 'servicio', t.servicio_nombre, 'barbero_id', t.barbero_id,
+        'telefono', t.telefono, 'sena', case when t.pago_estado = 'aprobado' then t.sena else 0 end) order by t.hora)
+      from public.turnos t where t.fecha = p_fecha and t.estado in ('reservado','confirmado','pendiente_pago')
+        and (t.estado <> 'pendiente_pago' or t.pago_estado = 'aprobado')), '[]'::jsonb),
+    'cumples', coalesce((select jsonb_agg(jsonb_build_object('nombre', c.nombre, 'telefono', c.telefono))
+      from public.clientes c where c.fecha_nacimiento is not null
+        and extract(month from c.fecha_nacimiento) = extract(month from p_fecha) and extract(day from c.fecha_nacimiento) = extract(day from p_fecha)), '[]'::jsonb),
+    'stock', coalesce((select jsonb_agg(jsonb_build_object('nombre', p.nombre, 'stock', p.stock))
+      from public.productos p where p.activo and p.stock <= p.stock_min), '[]'::jsonb),
+    'barberos', coalesce((select jsonb_object_agg(b.id, b.nombre) from public.barberos b), '{}'::jsonb))
+$$;
+
 -- Resumen por cliente para el panel (visitas, última vez, fidelidad).
 create or replace view public.clientes_resumen with (security_invoker = true) as
 select c.id, c.dni, c.nombre, c.telefono, c.token, c.nota, c.creado,
@@ -372,6 +420,8 @@ alter table public.caja enable row level security;
 alter table public.gastos enable row level security;
 alter table public.productos enable row level security;
 alter table public.sellos enable row level security;
+alter table public.telegram_chats enable row level security;
+alter table public.ajustes_privados enable row level security;
 
 do $$
 declare tb text;
@@ -382,7 +432,7 @@ begin
     execute format('create policy "lectura publica" on public.%I for select to anon, authenticated using (true)', tb);
   end loop;
   -- el resto, solo el administrador logueado
-  foreach tb in array array['admins','config','barberos','servicios','horarios','fechas_especiales','clientes','turnos','caja','gastos','productos','sellos'] loop
+  foreach tb in array array['admins','config','barberos','servicios','horarios','fechas_especiales','clientes','turnos','caja','gastos','productos','sellos','telegram_chats','ajustes_privados'] loop
     execute format('drop policy if exists "admin total" on public.%I', tb);
     execute format('create policy "admin total" on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', tb);
   end loop;
@@ -396,6 +446,9 @@ grant select on public.clientes_resumen to authenticated;
 
 revoke all on function public.confirmar_pago(uuid, text, numeric, text) from public, anon, authenticated;
 grant execute on function public.confirmar_pago(uuid, text, numeric, text) to service_role;
+revoke all on function public.marcar_avisado(uuid) from public, anon, authenticated;
+revoke all on function public.resumen_diario(date) from public, anon, authenticated;
+grant execute on function public.marcar_avisado(uuid), public.resumen_diario(date) to service_role;
 grant execute on function public.es_admin(), public.bloques_del_dia(date), public.agenda_publica(date, date),
   public.reservar(uuid, uuid, date, int, text, text, text, text, date), public.turno_publico(uuid), public.tarjeta(text)
   to anon, authenticated;

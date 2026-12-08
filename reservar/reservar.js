@@ -189,6 +189,7 @@
         p_dni: dni, p_nombre: nom, p_telefono: tel, p_nota: $('f-nota').value.trim() || null, p_nacimiento: nac })
       .then(function(r){
         if (r.requiere_pago) return pagar(r.id);
+        avisar(r.id);
         uncover(); listo(Object.assign({ estado: 'reservado', pago_estado: 'no_requiere', nombre: nom }, r));
       })
       .catch(function(err){
@@ -197,6 +198,9 @@
       });
     });
   };
+
+  // Aviso a la barbería por Telegram (si no está configurado, no hace nada)
+  function avisar(id){ try { fetch('/api/aviso', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turno: id }), keepalive: true }).catch(function(){}); } catch(e){} }
 
   // ---------- pago ----------
   function cover(t, p){ uncover(); document.body.insertAdjacentHTML('beforeend', '<div class="cover" id="cover" role="status"><div><div class="spin"></div><strong>' + t + '</strong><p>' + (p || '') + '</p></div></div>'); }

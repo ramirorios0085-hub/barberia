@@ -1,13 +1,13 @@
 // Webhook de Mercado Pago: https://barberiakairo.com.ar/api/mp-webhook (evento "Pagos").
 // No confía en lo que llega: con el id consulta el pago directo a Mercado Pago y recién ahí marca la seña.
-const { procesarPago, body } = require('./_lib');
+const { procesarPago, body, base } = require('./_lib');
 
 module.exports = async (req, res) => {
   const b = body(req), q = req.query || {};
   const tipo = b.type || q.type || q.topic || '';
   const id = (b.data && b.data.id) || q['data.id'] || q.id;
   if (req.method === 'POST' && tipo === 'payment' && id) {
-    try { await procesarPago(id); }
+    try { await procesarPago(id, null, base(req)); }
     catch (e) {
       console.error('webhook', id, e.message);
       // pago inexistente (ej. la notificación de prueba del panel de Mercado Pago): se ignora

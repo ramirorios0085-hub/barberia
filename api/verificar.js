@@ -1,12 +1,12 @@
 // Al volver de Mercado Pago, la web confirma el pago sin esperar al webhook.
-const { procesarPago, body, UUID } = require('./_lib');
+const { procesarPago, body, base, UUID } = require('./_lib');
 
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Método no permitido' });
   try {
     const { turno, pago } = body(req);
     if (!UUID.test(turno || '')) return res.status(400).json({ error: 'Turno inválido' });
-    const r = await procesarPago(pago, turno);
+    const r = await procesarPago(pago, turno, base(req));
     res.status(200).json({ ok: r.ok, estado: r.estado || null });
   } catch (e) {
     console.error('verificar', e.message);

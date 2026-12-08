@@ -872,6 +872,7 @@
   }
   V.ajustes = async function(){
     await cargarBase();
+    var tchats = await q(sb.from('telegram_chats').select('*').order('creado'));
     var cfg = D.config, sg = cfg.sena_general || {}, tu = cfg.turnos || {}, ng = cfg.negocio || {};
     var esp = Object.keys(D.especiales).filter(function(f){ return f >= K.addDays(hoy(), -7); }).sort();
     var html = '<div class="vh"><div><h1>Ajustes</h1><p class="sub">Servicios, horarios, fechas especiales y reservas online.</p></div></div>';
@@ -902,8 +903,20 @@
       '<div class="card"><h2>Datos de la barbería</h2>' + fld('WhatsApp de la barbería', 'wa', ng.whatsapp || K.CFG.whatsapp, { type: 'tel', hint: 'Con 549 adelante, ej. 5493329664453.' }) +
       fld('Dirección', 'dir', ng.direccion || K.CFG.direccion) + fld('Ciudad', 'ciu', ng.ciudad || K.CFG.ciudad) + fld('Instagram (sin @)', 'ig', ng.instagram || K.CFG.instagram) +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-a="neg-guardar">Guardar</button><button class="btn btn-ghost btn-sm" data-a="pass">Cambiar mi contraseña</button><button class="btn btn-ghost btn-sm" data-a="salir">Cerrar sesión</button></div></div></div>';
+    html += '<div class="card"><h2>Avisos por Telegram <button class="btn btn-primary btn-xs" data-a="tg-conectar">' + ic('plus') + 'Conectar un Telegram</button></h2>' +
+      '<p class="muted" style="font-size:14px;margin-bottom:8px">Te llega un aviso al instante con cada turno nuevo de la web (con un botón para confirmarle por WhatsApp) y, cada mañana, el resumen del día con los cumpleaños. Es gratis.</p><div class="rows">' +
+      (tchats.length ? tchats.map(function(c){
+        return '<div class="row"><div class="grow"><b>' + esc(c.nombre || 'Telegram') + '</b><small>Conectado el ' + K.short(String(c.creado).slice(0, 10)) + '</small></div>' +
+          '<select class="dinput" data-tgb="' + c.chat_id + '" aria-label="Qué turnos recibe">' + opts([['', 'Recibe todos los turnos']].concat(D.barberos.map(function(b){ return [b.id, 'Solo los de ' + b.nombre.split(' ')[0]]; })), c.barbero_id || '') + '</select>' +
+          '<button class="ib" data-a="tg-borrar" data-id="' + c.chat_id + '" aria-label="Desconectar">' + ic('trash') + '</button></div>';
+      }).join('') : '<div class="empty-s">Todavía no hay ningún Telegram conectado.</div>') + '</div>' +
+      (tchats.length ? '<p style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-a="tg-prueba">Mandar mensaje de prueba</button></p>' : '') + '</div>';
     main.innerHTML = html;
     bloquesUI($('hor'));
+    main.onchange = async function(e){
+      var c = e.target.dataset.tgb; if (c == null) return;
+      try { await q(sb.from('telegram_chats').update({ barbero_id: e.target.value || null }).eq('chat_id', c)); toast('Guardado'); } catch(x){ fallo(x); }
+    };
     var val = function(n){ var el = main.querySelector('[name=' + n + ']'); return el.type === 'checkbox' ? el.checked : el.value; };
     main.onclick = async function(e){
       if (e.target.closest('[data-blk]')) return;
@@ -935,6 +948,9 @@
           await q(sb.from('config').upsert({ clave: 'negocio', valor: Object.assign({}, D.config.negocio || {}, { whatsapp: wa, direccion: val('dir').trim(), ciudad: val('ciu').trim(), instagram: val('ig').trim().replace(/^@/, '') }) }));
           toast('Guardado'); refrescar();
         }
+        else if (a === 'tg-conectar') conectarTelegram();
+        else if (a === 'tg-prueba') { var r = await apiPanel('prueba'); toast(r.enviados ? 'Mensaje enviado a ' + r.enviados + ' Telegram' : 'No se pudo enviar', !r.enviados); }
+        else if (a === 'tg-borrar') { if (!confirm('¿Desconectar este Telegram? Deja de recibir avisos.')) return; await q(sb.from('telegram_chats').delete().eq('chat_id', b.dataset.id)); toast('Desconectado'); refrescar(); }
         else if (a === 'pass') cambiarPass();
         else if (a === 'salir') salir();
       } catch(x){ b.disabled = false; fallo(x); }
@@ -990,6 +1006,32 @@
         await q(sb.from('fechas_especiales').upsert(row));
         toast('Fecha guardada'); refrescar();
       } });
+  }
+  async function apiPanel(accion){
+    var s = (await sb.auth.getSession()).data.session;
+    var r = await fetch('/api/telegram', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (s ? s.access_token : '') }, body: JSON.stringify({ accion: accion }) });
+    var j = await r.json().catch(function(){ return {}; });
+    if (j.error === 'sin_token') throw new Error('sin_token');
+    if (!r.ok || j.error) throw new Error(j.error || 'No se pudo conectar con el servidor');
+    return j;
+  }
+  async function conectarTelegram(){
+    try {
+      var codigo = Array.from(crypto.getRandomValues(new Uint8Array(8))).map(function(x){ return ('0' + x.toString(16)).slice(-2); }).join('');
+      await q(sb.from('ajustes_privados').upsert({ clave: 'telegram_codigo', valor: { codigo: codigo } }));
+      var bot = (await apiPanel('bot')).bot, link = 'https://t.me/' + bot + '?start=' + codigo;
+      modal({ title: 'Conectar Telegram', ok: 'Ya toqué Iniciar', noFocus: true, body:
+        '<ol style="padding-left:20px;display:grid;gap:10px;margin-bottom:16px;color:var(--muted)"><li>En el celu que va a recibir los avisos, abrí este link (o escaneá el QR con la cámara).</li><li>En Telegram tocá <b style="color:var(--ink)">Iniciar</b>.</li><li>Volvé acá y tocá <b style="color:var(--ink)">Ya toqué Iniciar</b>.</li></ol>' +
+        '<div class="qrbox">' + qrSvg(link) + '</div><p style="text-align:center;margin:14px 0"><a class="btn btn-ghost btn-sm" href="' + link + '" target="_blank" rel="noopener">Abrir @' + esc(bot) + '</a></p>',
+        onOk: async function(){
+          var r = await apiPanel('vincular');
+          if (!r.vinculados.length) throw new Error('Todavía no llegó el "Iniciar". Esperá unos segundos y probá de nuevo.');
+          toast('Conectado: ' + r.vinculados.join(', ')); refrescar();
+        } });
+    } catch(e){
+      if (e.message !== 'sin_token') return fallo(e);
+      modal({ title: 'Falta crear el bot', ok: false, body: '<p class="muted">Para los avisos por Telegram hay que crear el bot de Kairo una sola vez y cargar su token en Vercel (variable <b>TELEGRAM_BOT_TOKEN</b>). Pedíselo a Potenciapp.</p>' });
+    }
   }
   function cambiarPass(){
     modal({ title: 'Cambiar contraseña', body: fld('Contraseña nueva', 'p', '', { type: 'password', attrs: ' minlength="8" autocomplete="new-password"', hint: 'Mínimo 8 caracteres.' }),
