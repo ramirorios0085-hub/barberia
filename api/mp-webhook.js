@@ -1,4 +1,4 @@
-// Webhook de Mercado Pago: https://barberiakairo.com.ar/api/mp-webhook (evento "Pagos").
+// Webhook de Mercado Pago: https://www.barberiakairo.com.ar/api/mp-webhook (evento "Pagos").
 // No confía en lo que llega: con el id consulta el pago directo a Mercado Pago y recién ahí marca la seña.
 const { procesarPago, body, base } = require('./_lib');
 

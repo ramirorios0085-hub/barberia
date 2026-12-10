@@ -110,7 +110,7 @@ async function procesarPago(paymentId, turnoEsperado, sitio) {
   if (!UUID.test(turno || '')) return { ok: false, motivo: 'pago sin turno' };
   if (turnoEsperado && turnoEsperado !== turno) return { ok: false, motivo: 'el pago es de otro turno' };
   const r = await rpc('confirmar_pago', { p_turno: turno, p_payment: String(p.id), p_monto: p.transaction_amount || 0, p_estado: p.status }, true);
-  if (p.status === 'approved') { try { await avisarTurno(turno, sitio || process.env.SITE_URL || 'https://barberiakairo.com.ar'); } catch (e) { console.error('aviso', e.message); } }
+  if (p.status === 'approved') { try { await avisarTurno(turno, sitio || process.env.SITE_URL || 'https://www.barberiakairo.com.ar'); } catch (e) { console.error('aviso', e.message); } }
   return { ok: true, turno, estado: p.status, r };
 }
 
