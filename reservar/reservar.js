@@ -74,7 +74,7 @@
         return '<button type="button" class="opt' + (S.servicio === s.id ? ' sel' : '') + '" data-s="' + s.id + '">' +
           (s.foto_url ? '<img class="ill" src="' + K.esc(s.foto_url) + '" alt="">' : '') +
           '<span class="tx"><b>' + K.esc(s.nombre) + '</b><small>' + K.esc(s.descripcion || '') + '</small></span>' +
-          '<span class="pr"><strong>' + K.money(s.precio) + '</strong><em>' + s.duracion + ' min</em></span></button>';
+          '<span class="pr"><strong>' + K.money(K.efectivo(s) != null ? K.efectivo(s) : s.precio) + '</strong>' + (K.efectivo(s) != null ? '<em class="ef">efectivo · ' + K.money(s.precio) + ' transf.</em>' : '') + '<em>' + s.duracion + ' min</em></span></button>';
       }).join('') + '</div>';
   };
   A.servicio = function(){
@@ -147,6 +147,10 @@
   };
 
   function regalo(){ var c = K.config && K.config.cumpleanos; return c && c.activo !== false && c.regalo ? c.regalo : ''; }
+  function dtoEf(t){ // descuento por pagar en efectivo, según el servicio de la web
+    var s = K.servicios.filter(function(x){ return x.nombre === t.servicio; })[0];
+    return s && K.efectivo(s) != null ? +s.precio - K.efectivo(s) : 0;
+  }
   function guardado(){ try { return JSON.parse(localStorage.getItem('kairo:cliente')) || {}; } catch(e){ return {}; } }
   R.datos = function(){
     var s = svc(), g = guardado(), sena = K.sena(S.fecha, +s.precio), b = S.barbero ? barb(S.barbero) : null;
@@ -161,8 +165,10 @@
         '<div><dt>Barbero</dt><dd>' + K.esc(nombreBarbero(b)) + '</dd></div>' +
         '<div><dt>Servicio</dt><dd>' + K.esc(s.nombre) + ' · ' + s.duracion + ' min</dd></div>' +
         '<div><dt>Día y hora</dt><dd>' + K.cap(K.nice(S.fecha)) + ', ' + K.hm(S.hora) + ' h</dd></div>' +
-        (sena ? '<div><dt>Seña ahora</dt><dd>' + K.money(sena) + '</dd></div><div><dt>En el local</dt><dd>' + K.money(s.precio - sena) + '</dd></div>' : '') +
-        '<div class="tot"><dt>Total</dt><dd>' + K.money(s.precio) + '</dd></div></dl></div>' +
+        (sena ? '<div><dt>Seña ahora</dt><dd>' + K.money(sena) + '</dd></div>' : '') +
+        (K.efectivo(s) != null ? '<div class="tot"><dt>' + (sena ? 'Resta en efectivo' : 'En efectivo') + '</dt><dd>' + K.money(K.efectivo(s) - sena) + '</dd></div>' +
+          '<div><dt>' + (sena ? 'Resta por transferencia' : 'Transferencia o tarjeta') + '</dt><dd>' + K.money(s.precio - sena) + '</dd></div>'
+        : (sena ? '<div><dt>En el local</dt><dd>' + K.money(s.precio - sena) + '</dd></div>' : '') + '<div class="tot"><dt>Total</dt><dd>' + K.money(s.precio) + '</dd></div>') + '</dl></div>' +
       (sena ? '<div class="pay-note">' + ic('card') + '<span>Este día se reserva con una <b>seña de ' + K.money(sena) + '</b> por Mercado Pago. Tenés 20 minutos para pagarla; si no, el horario se libera.</span></div>' : '') +
       '<p class="form-err" id="f-err" hidden></p>' +
       '<button class="btn btn-primary btn-block" type="submit" id="f-go">' + (sena ? 'Pagar seña y reservar' : 'Confirmar turno') + ' ' + ic('arrow') + '</button>' +
@@ -248,6 +254,7 @@
         '<div><dt>Dónde</dt><dd>' + K.esc(K.CFG.direccion) + '</dd></div>' +
         (aprobado ? '<div><dt>Seña pagada</dt><dd>' + K.money(t.sena) + '</dd></div><div class="tot"><dt>Resta en el local</dt><dd>' + K.money(t.precio - t.sena) + '</dd></div>' :
           '<div class="tot"><dt>' + (pend ? 'Total' : 'Se abona en el local') + '</dt><dd>' + K.money(t.precio) + '</dd></div>') +
+        (dtoEf(t) ? '<div><dt>Pagando en efectivo</dt><dd>' + K.money(t.precio - (aprobado ? t.sena : 0) - dtoEf(t)) + '</dd></div>' : '') +
       '</dl></div><div class="ctas">' + botones +
       (pend && !venc ? '<a class="btn btn-ghost" href="' + K.waLink('Hola! Vengo de la web de Kairo Studio Barbería. Quiero reservar el ' + K.nice(t.fecha) + ' a las ' + K.hm(t.hora) + ' h y tengo un problema con la seña.') + '" target="_blank" rel="noopener">' + ic('wa') + 'Escribinos</a>' : '') +
       '<a class="btn btn-ghost" href="/">Volver al inicio</a></div></div>';

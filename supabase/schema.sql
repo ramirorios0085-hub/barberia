@@ -40,6 +40,7 @@ create table if not exists public.servicios (
   activo boolean not null default true,
   orden int not null default 0
 );
+alter table public.servicios add column if not exists precio_efectivo numeric;  -- precio pagando en efectivo (vacío = mismo que precio)
 
 -- Horario semanal: un renglón por franja. dia: 0 domingo … 6 sábado. desde/hasta en minutos (540 = 9:00).
 create table if not exists public.horarios (

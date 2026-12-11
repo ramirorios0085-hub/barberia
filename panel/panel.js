@@ -29,6 +29,9 @@
   function sumarMes(ym, n){ var p = ym.split('-'), d = new Date(+p[0], +p[1] - 1 + n, 1); return d.getFullYear() + '-' + K.pad(d.getMonth() + 1); }
   function vencido(t){ return t.estado === 'pendiente_pago' && t.pago_estado !== 'aprobado' && (Date.now() - new Date(t.creado).getTime()) > minPago() * 60000; }
   function activo(t){ return t.estado !== 'cancelado' && !vencido(t); }
+  function descEfectivo(t){ var s = servicio(t.servicio_id), e = K.efectivo(s); return e != null ? +s.precio - e : 0; }
+  function precioPor(t, medio){ return medio === 'efectivo' ? Math.max(0, (+t.precio) - descEfectivo(t)) : +t.precio; }
+  function precioSvcTxt(s){ var e = K.efectivo(s); return e != null ? money(s.precio) + ' transf. · ' + money(e) + ' efectivo' : money(s.precio); }
   function senaPagada(t){ return t.pago_estado === 'aprobado' ? +t.sena || 0 : 0; }
   function facturado(t){ return t.gratis ? 0 : (+t.cobrado || 0) + senaPagada(t); }
   async function q(p){ var r = await p; if (r.error) throw new Error(r.error.message); return r.data; }
@@ -199,15 +202,56 @@
   // =====================================================================
   //  AGENDA
   // =====================================================================
-  var AG = { fecha: null, barbero: 'todos', ocultos: true };
+  var AG = { fecha: null, barbero: 'todos', ocultos: true, modo: 'dia' };
+  function delBarbero(t){ return AG.barbero === 'todos' || t.barbero_id === AG.barbero; }
+  function porAtender(t){ return ['reservado', 'confirmado', 'pendiente_pago'].indexOf(t.estado) > -1; }
+  function barAgenda(){
+    return '<div class="bar"><div class="seg"><button class="' + (AG.modo === 'dia' ? 'on' : '') + '" data-a="modo" data-m="dia">Por día</button><button class="' + (AG.modo === 'prox' ? 'on' : '') + '" data-a="modo" data-m="prox">Próximos</button></div>' +
+      '<div class="bchips"><button class="' + (AG.barbero === 'todos' ? 'on' : '') + '" data-a="barb" data-id="todos">Todos</button>' +
+      D.barberos.filter(function(b){ return b.activo; }).map(function(b){ return '<button class="' + (AG.barbero === b.id ? 'on' : '') + '" data-a="barb" data-id="' + b.id + '">' + esc(b.nombre.split(' ')[0]) + '</button>'; }).join('') + '</div></div>';
+  }
+  function tiraDias(w0, sem, d){
+    var h = '<div class="wk" role="group" aria-label="Turnos de la semana">';
+    for (var i = 0; i < 7; i++) {
+      var ds = K.addDays(w0, i), dt = K.parse(ds), cerr = !K.blocks(ds).length;
+      var n = sem.filter(function(t){ return t.fecha === ds && activo(t) && delBarbero(t); }).length;
+      h += '<button class="' + (ds === d ? 'on' : '') + (cerr ? ' off' : '') + (n ? ' has' : '') + '" data-a="ir" data-f="' + ds + '" title="' + K.cap(K.nice(ds)) + '">' +
+        '<small>' + (ds === hoy() ? 'Hoy' : K.cap(K.DAYS[dt.getDay()].slice(0, 3))) + '</small><b>' + dt.getDate() + '</b>' +
+        '<span>' + (cerr ? 'Cerrado' : n + '<em> turno' + (n === 1 ? '' : 's') + '</em>') + '</span></button>';
+    }
+    return h + '</div>';
+  }
+  function clickAgenda(porId, d){
+    main.onclick = function(e){
+      var b = e.target.closest('[data-a]'); if (!b) return;
+      var a = b.dataset.a, t = porId[b.dataset.id];
+      if (a === 'dia') { AG.fecha = K.addDays(AG.fecha, +b.dataset.n); refrescar(); }
+      else if (a === 'hoy') { AG.fecha = hoy(); refrescar(); }
+      else if (a === 'ir') { AG.fecha = b.dataset.f; AG.modo = 'dia'; refrescar(); }
+      else if (a === 'modo') { AG.modo = b.dataset.m; refrescar(); }
+      else if (a === 'barb') { AG.barbero = b.dataset.id; refrescar(); }
+      else if (a === 'ocultos') { AG.ocultos = !AG.ocultos; refrescar(); }
+      else if (a === 'nuevo') turnoRapido({ fecha: d, hora: +b.dataset.h, barbero: AG.barbero !== 'todos' ? AG.barbero : null });
+      else if (a === 'cobrar') cobrar(t);
+      else if (a === 'wa') menuWa(t);
+      else if (a === 'mas') masTurno(t);
+    };
+  }
   V.agenda = async function(){
     if (!AG.fecha) AG.fecha = hoy();
-    var d = AG.fecha, turnos = await q(sb.from('turnos').select('*').eq('fecha', d).order('hora'));
+    if (AG.modo === 'prox') return proximos();
+    var d = AG.fecha, h0 = hoy();
+    var w0 = (d >= h0 && d <= K.addDays(h0, 6)) ? h0 : K.addDays(d, -3);
+    var res = await Promise.all([
+      q(sb.from('turnos').select('*').eq('fecha', d).order('hora')),
+      q(sb.from('turnos').select('fecha,barbero_id,estado,pago_estado,creado').gte('fecha', w0).lte('fecha', K.addDays(w0, 6)))
+    ]);
+    var turnos = res[0], sem = res[1];
     var bl = K.blocks(d), fe = D.especiales[d];
-    var lista = turnos.filter(function(t){ return AG.barbero === 'todos' || t.barbero_id === AG.barbero; });
+    var lista = turnos.filter(delBarbero);
     var vivos = lista.filter(activo), muertos = lista.length - vivos.length;
     var at = vivos.filter(function(t){ return t.estado === 'atendido'; });
-    var porAtender = vivos.filter(function(t){ return ['reservado', 'confirmado', 'pendiente_pago'].indexOf(t.estado) > -1; });
+    var pend = vivos.filter(porAtender);
     var cobrado = at.reduce(function(s, t){ return s + facturado(t); }, 0);
     var s0 = D.servicios.filter(function(s){ return s.activo; })[0];
     var libres = s0 ? K.slots(d, s0.duracion, AG.barbero === 'todos' ? null : AG.barbero, turnos.filter(activo)).length : 0;
@@ -217,13 +261,12 @@
       '<div class="acts"><button class="ib prev" data-a="dia" data-n="-1" aria-label="Día anterior">' + ic('chev') + '</button>' +
       '<input class="dinput" type="date" id="ag-fecha" value="' + d + '" aria-label="Elegir día">' +
       '<button class="ib" data-a="dia" data-n="1" aria-label="Día siguiente">' + ic('chev') + '</button>' +
-      (d !== hoy() ? '<button class="btn btn-ghost btn-sm" data-a="hoy">Hoy</button>' : '') + '</div></div>' +
-      '<div class="bar"><div class="bchips"><button class="' + (AG.barbero === 'todos' ? 'on' : '') + '" data-a="barb" data-id="todos">Todos</button>' +
-      D.barberos.filter(function(b){ return b.activo; }).map(function(b){ return '<button class="' + (AG.barbero === b.id ? 'on' : '') + '" data-a="barb" data-id="' + b.id + '">' + esc(b.nombre.split(' ')[0]) + '</button>'; }).join('') + '</div></div>' +
-      '<div class="kpis"><div class="kpi"><small>Turnos</small><b>' + vivos.length + '</b><span>' + porAtender.length + ' por atender</span></div>' +
+      (d !== h0 ? '<button class="btn btn-ghost btn-sm" data-a="hoy">Hoy</button>' : '') + '</div></div>' +
+      barAgenda() + tiraDias(w0, sem, d) +
+      '<div class="kpis"><div class="kpi"><small>Turnos</small><b>' + vivos.length + '</b><span>' + pend.length + ' por atender</span></div>' +
       '<div class="kpi good"><small>Atendidos</small><b>' + at.length + '</b><span>' + money(cobrado) + ' cobrado</span></div>' +
       '<div class="kpi"><small>Horarios libres</small><b>' + (bl.length ? libres : '—') + '</b><span>' + (s0 ? 'para ' + esc(s0.nombre.toLowerCase()) : '') + '</span></div>' +
-      '<div class="kpi"><small>Por cobrar</small><b>' + money(porAtender.reduce(function(s, t){ return s + (+t.precio) - senaPagada(t); }, 0)) + '</b><span>si vienen todos</span></div></div>';
+      '<div class="kpi"><small>Por cobrar</small><b>' + money(pend.reduce(function(s, t){ return s + (+t.precio) - senaPagada(t); }, 0)) + '</b><span>si vienen todos</span></div></div>';
 
     var items = vivos.map(function(t){ return { t: t.hora, tn: t }; });
     if (AG.barbero !== 'todos' && bl.length) {
@@ -241,7 +284,7 @@
     html += '<div class="ag">' + (items.length ? items.map(function(it){
       if (it.gap) return (d === n.ds && it.gap[1] <= n.min) ? '' : '<div class="free"><span>Libre de ' + K.hm(it.gap[0]) + ' a ' + K.hm(it.gap[1]) + ' · ' + (it.gap[1] - it.gap[0]) + ' min</span><button data-a="nuevo" data-h="' + it.gap[0] + '">+ Turno</button></div>';
       return tarjetaTurno(it.tn);
-    }).join('') : '<div class="empty-s">' + (bl.length ? 'Todavía no hay turnos para este día.' : 'Este día la barbería está cerrada.') + '</div>') + '</div>';
+    }).join('') : '<div class="empty-s">' + (bl.length ? 'Todavía no hay turnos para este día.' : 'Este día la barbería está cerrada.') + '<br><button class="linkbtn" data-a="modo" data-m="prox">Ver todos los próximos turnos</button></div>') + '</div>';
     if (muertos) {
       html += '<p style="margin-top:14px"><button class="linkbtn" data-a="ocultos">' + (AG.ocultos ? 'Ver' : 'Ocultar') + ' ' + muertos + ' cancelado' + (muertos > 1 ? 's' : '') + ' o vencido' + (muertos > 1 ? 's' : '') + '</button></p>';
       if (!AG.ocultos) html += '<div class="ag" style="margin-top:8px">' + lista.filter(function(t){ return !activo(t); }).map(tarjetaTurno).join('') + '</div>';
@@ -249,17 +292,136 @@
     main.innerHTML = html;
     var porId = {}; turnos.forEach(function(t){ porId[t.id] = t; });
     $('ag-fecha').onchange = function(){ if (this.value) { AG.fecha = this.value; refrescar(); } };
-    main.onclick = function(e){
-      var b = e.target.closest('[data-a]'); if (!b) return;
+    clickAgenda(porId, d);
+  };
+
+  // Todos los turnos que vienen, agrupados por día
+  async function proximos(){
+    var h0 = hoy();
+    var turnos = await q(sb.from('turnos').select('*').gte('fecha', h0).order('fecha').order('hora').limit(600));
+    var lista = turnos.filter(function(t){ return activo(t) && porAtender(t) && delBarbero(t); });
+    var semana = lista.filter(function(t){ return t.fecha <= K.addDays(h0, 6); }).length;
+    var web = lista.filter(function(t){ return t.origen === 'web'; }).length;
+    var html = '<div class="vh"><div><h1>Próximos turnos</h1><p class="sub">Todos los turnos reservados desde hoy, día por día.</p></div></div>' + barAgenda() +
+      '<div class="kpis"><div class="kpi"><small>Reservados</small><b>' + lista.length + '</b><span>desde hoy</span></div>' +
+      '<div class="kpi"><small>Esta semana</small><b>' + semana + '</b><span>hasta el ' + K.nice(K.addDays(h0, 6)).split(' ').slice(0, 2).join(' ') + '</span></div>' +
+      '<div class="kpi"><small>Desde la web</small><b>' + web + '</b><span>reservaron solos</span></div>' +
+      '<div class="kpi"><small>Por cobrar</small><b>' + money(lista.reduce(function(s, t){ return s + (+t.precio) - senaPagada(t); }, 0)) + '</b><span>si vienen todos</span></div></div>';
+    if (!lista.length) html += '<div class="empty-s">No hay turnos reservados para los próximos días.</div>';
+    else {
+      var dias = {}, orden = [];
+      lista.forEach(function(t){ if (!dias[t.fecha]) { dias[t.fecha] = []; orden.push(t.fecha); } dias[t.fecha].push(t); });
+      html += '<div class="ag">' + orden.map(function(f){
+        var l = K.dayLabel(f), n = dias[f].length;
+        return '<button class="ag-day" data-a="ir" data-f="' + f + '"><b>' + (l === 'hoy' || l === 'mañana' ? K.cap(l) + ' · ' : '') + K.cap(K.nice(f)) + '</b><span>' + n + ' turno' + (n === 1 ? '' : 's') + ' · ver el día ' + ic('chev') + '</span></button>' +
+          dias[f].map(tarjetaTurno).join('');
+      }).join('') + '</div>';
+    }
+    main.innerHTML = html;
+    var porId = {}; turnos.forEach(function(t){ porId[t.id] = t; });
+    clickAgenda(porId, h0);
+  }
+
+  // =====================================================================
+  //  NOVEDADES: quién reservó desde la web (con aviso en vivo mientras el panel está abierto)
+  // =====================================================================
+  var NV = { visto: '', ultimo: '', iniciado: false };
+  var NV_CAMPOS = 'id,nombre,telefono,servicio_nombre,fecha,hora,duracion,barbero_id,estado,pago_estado,requiere_pago,sena,precio,creado,origen,cliente_id,nota';
+  function claveVisto(){ return 'kairo:novedades:' + ($('who').textContent || ''); }
+  function guardarVisto(v){ NV.visto = v; try { localStorage.setItem(claveVisto(), v); } catch(e){} }
+  function haceTxt(iso){
+    var m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+    if (m < 1) return 'recién'; if (m < 60) return 'hace ' + m + ' min';
+    var h = Math.round(m / 60); if (h < 24) return 'hace ' + h + ' h';
+    var d = Math.round(h / 24); return d === 1 ? 'ayer' : 'hace ' + d + ' días';
+  }
+  function diaCorto(ds){ var d = K.parse(ds); return K.DAYS[d.getDay()] + ' ' + d.getDate() + '/' + (d.getMonth() + 1); }
+  function pintarBadge(n){
+    var el = $('nov-n'); if (!el) return;
+    el.hidden = !n; el.textContent = n > 9 ? '9+' : n;
+    document.title = (n ? '(' + n + ') ' : '') + 'Panel · Kairo Studio Barbería';
+  }
+  function estadoNov(t){
+    if (t.estado === 'cancelado') return ['Cancelado', 'bad'];
+    if (vencido(t)) return ['No pagó la seña', 'bad'];
+    if (t.requiere_pago && t.pago_estado === 'aprobado') return ['Seña pagada ' + money(t.sena), 'ok'];
+    if (t.estado === 'pendiente_pago') return ['Pagando la seña…', 'blue'];
+    return ESTADOS[t.estado] || [t.estado, ''];
+  }
+  function ding(){
+    try {
+      var C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+      var c = new C(), o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(880, c.currentTime); o.frequency.setValueAtTime(1320, c.currentTime + .12);
+      g.gain.setValueAtTime(.0001, c.currentTime); g.gain.exponentialRampToValueAtTime(.25, c.currentTime + .02); g.gain.exponentialRampToValueAtTime(.0001, c.currentTime + .5);
+      o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + .55); setTimeout(function(){ c.close(); }, 800);
+    } catch(e){}
+  }
+  function irAlTurno(t){ AG.fecha = t.fecha; AG.modo = 'dia'; if (vista === 'agenda') refrescar(); else location.hash = '#agenda'; }
+  async function revisarNovedades(){
+    try {
+      var r = await q(sb.from('turnos').select(NV_CAMPOS).eq('origen', 'web').gt('creado', NV.visto).order('creado', { ascending: false }).limit(50));
+      var frescos = r.filter(function(t){ return t.creado > NV.ultimo && t.estado !== 'cancelado'; });
+      if (r.length && r[0].creado > NV.ultimo) NV.ultimo = r[0].creado;
+      if (frescos.length) {
+        var t = frescos[0], txt = (t.nombre || 'Un cliente') + ' · ' + (t.servicio_nombre || '') + ' · ' + diaCorto(t.fecha) + ' ' + K.hm(t.hora);
+        toast((frescos.length > 1 ? frescos.length + ' turnos nuevos. Último: ' : 'Nuevo turno: ') + txt);
+        ding();
+        if (window.Notification && Notification.permission === 'granted') frescos.slice(0, 3).forEach(function(t){
+          try {
+            var b = barbero(t.barbero_id);
+            var no = new Notification('Nuevo turno · ' + (t.nombre || 'Cliente'), { body: (t.servicio_nombre || '') + (b ? ' con ' + b.nombre.split(' ')[0] : '') + '\n' + K.cap(diaCorto(t.fecha)) + ' a las ' + K.hm(t.hora), icon: '/img/apple-touch-icon.png', tag: 'kairo-' + t.id });
+            no.onclick = function(){ window.focus(); irAlTurno(t); no.close(); };
+          } catch(e){}
+        });
+        if (!document.querySelector('.md-wrap') && (vista === 'novedades' || vista === 'agenda')) refrescar();
+      }
+      pintarBadge(vista === 'novedades' ? 0 : r.filter(function(t){ return t.estado !== 'cancelado' && !vencido(t); }).length);
+    } catch(e){ console.warn('novedades', e); }
+  }
+  async function iniciarNovedades(){
+    if (NV.iniciado) return; NV.iniciado = true;
+    try { NV.visto = localStorage.getItem(claveVisto()) || ''; } catch(e){}
+    if (!NV.visto) guardarVisto(new Date(Date.now() - 864e5).toISOString()); // la primera vez: lo de las últimas 24 h
+    try { var u = await q(sb.from('turnos').select('creado').eq('origen', 'web').order('creado', { ascending: false }).limit(1)); NV.ultimo = u.length ? u[0].creado : '1970-01-01T00:00:00+00:00'; }
+    catch(e){ NV.ultimo = new Date().toISOString(); }
+    revisarNovedades();
+    setInterval(revisarNovedades, 45000);
+    document.addEventListener('visibilitychange', function(){ if (!document.hidden) revisarNovedades(); });
+  }
+  V.novedades = async function(){
+    var r = await q(sb.from('turnos').select(NV_CAMPOS).eq('origen', 'web').order('creado', { ascending: false }).limit(80));
+    var visto = NV.visto, perm = window.Notification ? Notification.permission : 'no';
+    var html = '<div class="vh"><div><h1>Novedades</h1><p class="sub">Quién reservó desde la web, de lo más nuevo a lo más viejo.</p></div><div class="acts">' +
+      (perm === 'default' ? '<button class="btn btn-primary btn-sm" data-a="notif">' + ic('bell') + 'Activar avisos en este dispositivo</button>' : perm === 'granted' ? '<span class="chip ok">' + ic('check') + 'Avisos activados en este dispositivo</span>' : '') + '</div></div>' +
+      '<div class="info">' + ic('bell') + ' Con el panel abierto, cada reserva nueva aparece acá al instante con un sonido' + (perm === 'granted' ? ' y un aviso de la compu o el celu' : '') + '. Para enterarte con el panel cerrado, conectá <b>Telegram</b> en <a href="#ajustes">Ajustes</a>.</div>';
+    if (perm === 'denied') html += '<p class="muted" style="font-size:13.5px;margin:-6px 0 16px">Los avisos del navegador están bloqueados para esta página: se habilitan desde el candado de la barra de direcciones.</p>';
+    if (!r.length) html += '<div class="empty-s">Todavía nadie reservó desde la web. Cuando alguien lo haga, lo vas a ver acá.</div>';
+    else {
+      var grupo = '', h0 = hoy();
+      html += '<div class="ag">' + r.map(function(t){
+        var dia = K.iso(new Date(t.creado)), cab = '';
+        if (dia !== grupo) { grupo = dia; cab = '<div class="ag-block">' + (dia === h0 ? 'Hoy' : dia === K.addDays(h0, -1) ? 'Ayer' : K.cap(K.nice(dia))) + '</div>'; }
+        var b = barbero(t.barbero_id), e = estadoNov(t), nuevo = t.creado > visto;
+        return cab + '<div class="nv' + (nuevo ? ' new' : '') + (t.estado === 'cancelado' || vencido(t) ? ' dim' : '') + '"><div class="nv-ic">' + ic('calendar') + '</div>' +
+          '<div class="grow"><p><b>' + esc(t.nombre || 'Un cliente') + '</b> reservó <b>' + esc(t.servicio_nombre || 'un turno') + '</b>' + (b ? ' con ' + esc(b.nombre.split(' ')[0]) : '') + '</p>' +
+          '<small>Para el ' + K.nice(t.fecha) + ' a las ' + K.hm(t.hora) + ' · ' + haceTxt(t.creado) + '</small>' + (t.nota ? '<small>“' + esc(t.nota) + '”</small>' : '') +
+          '<div class="tags">' + (nuevo ? '<span class="chip solid">Nuevo</span>' : '') + '<span class="chip ' + e[1] + '">' + e[0] + '</span></div></div>' +
+          '<div class="acts"><button class="btn btn-ghost btn-xs" data-a="ir" data-id="' + t.id + '">' + ic('calendar') + 'Ver en la agenda</button>' +
+          (t.telefono && t.estado !== 'cancelado' ? '<button class="btn btn-wa btn-xs" data-a="wa" data-id="' + t.id + '">' + ic('wa') + 'WhatsApp</button>' : '') + '</div></div>';
+      }).join('') + '</div>';
+    }
+    main.innerHTML = html;
+    if (r.length && r[0].creado > NV.visto) guardarVisto(r[0].creado);
+    if (r.length && r[0].creado > NV.ultimo) NV.ultimo = r[0].creado;
+    pintarBadge(0);
+    var porId = {}; r.forEach(function(t){ porId[t.id] = t; });
+    main.onclick = function(ev){
+      var b = ev.target.closest('[data-a]'); if (!b) return;
       var a = b.dataset.a, t = porId[b.dataset.id];
-      if (a === 'dia') { AG.fecha = K.addDays(AG.fecha, +b.dataset.n); refrescar(); }
-      else if (a === 'hoy') { AG.fecha = hoy(); refrescar(); }
-      else if (a === 'barb') { AG.barbero = b.dataset.id; refrescar(); }
-      else if (a === 'ocultos') { AG.ocultos = !AG.ocultos; refrescar(); }
-      else if (a === 'nuevo') turnoRapido({ fecha: d, hora: +b.dataset.h, barbero: AG.barbero !== 'todos' ? AG.barbero : null });
-      else if (a === 'cobrar') cobrar(t);
+      if (a === 'notif') Notification.requestPermission().then(function(p){ if (p === 'granted') toast('Listo: te avisamos en este dispositivo'); refrescar(); });
+      else if (a === 'ir') irAlTurno(t);
       else if (a === 'wa') menuWa(t);
-      else if (a === 'mas') masTurno(t);
     };
   };
 
@@ -296,19 +458,20 @@
   async function cobrar(t){
     var r = t.cliente_id ? await resumenCliente(t.cliente_id) : null;
     var disp = r ? Math.max(0, Math.floor(r.validos / meta()) - r.gratis_usados) : 0;
-    var resta = Math.max(0, (+t.precio) - senaPagada(t)), refDe = null;
+    var resta = function(medio){ return Math.max(0, precioPor(t, medio) - senaPagada(t)); }, refDe = null;
     var cli = t.cliente_id ? await q(sb.from('clientes').select('fecha_nacimiento').eq('id', t.cliente_id).maybeSingle()) : null;
     var esCumple = cli && cumpleMes(cli.fecha_nacimiento);
     modal({ title: 'Cobrar a ' + esc(String(t.nombre || '').split(' ')[0]), ok: 'Cobrar', body:
-      '<div class="info"><b>' + esc(t.servicio_nombre) + '</b> · ' + money(t.precio) + (senaPagada(t) ? ' · seña pagada ' + money(senaPagada(t)) : '') + '</div>' +
+      '<div class="info"><b>' + esc(t.servicio_nombre) + '</b> · ' + money(t.precio) + (descEfectivo(t) ? ' · en efectivo ' + money(precioPor(t, 'efectivo')) : '') + (senaPagada(t) ? ' · seña pagada ' + money(senaPagada(t)) : '') + '</div>' +
       (esCumple ? '<div class="info green">🎂 <b>Cumple el ' + cumpleTxt(cli.fecha_nacimiento) + '.</b>' + (regalo() ? ' Regalo de cumpleaños: ' + esc(regalo()) + '.' : '') + chk('Es su regalo de cumpleaños (no se cobra)', 'cumple', false) + '</div>' : '') +
       (disp ? '<div class="info green">🎁 <b>Tiene ' + (disp > 1 ? disp + ' cortes gratis' : 'un corte gratis') + '</b> en el Club Kairo.' + chk('Usar el corte gratis ahora', 'gratis', false) + '</div>' : '') +
       (r ? '<p class="muted" style="font-size:14px;margin-bottom:12px">Club Kairo: ' + (r.validos % meta()) + ' de ' + meta() + ' sellos · ' + r.visitas + ' visita' + (r.visitas == 1 ? '' : 's') + ' antes de hoy</p>' : '') +
       (r && !r.visitas ? buscadorHtml('¿Quién lo recomendó? <small>(opcional)</small>', 'Es su primera visita: si lo trajo otro cliente, le sumás un sello.') : '') +
-      '<div class="fgrid">' + fld('Monto a cobrar', 'monto', resta, { type: 'number', attrs: ' min="0" step="100" inputmode="numeric"' }) +
+      '<div class="fgrid">' + fld('Monto a cobrar', 'monto', resta('efectivo'), { type: 'number', attrs: ' min="0" step="100" inputmode="numeric"' }) +
       fld('Medio de pago', 'medio', '', { select: opts(MEDIOS, 'efectivo') }) + '</div>',
       onOpen: function(m){ var g = m.$('[name=gratis]'), cu = m.$('[name=cumple]');
-        var upd = function(){ m.$('[name=monto]').value = (g && g.checked) || (cu && cu.checked) ? 0 : resta; };
+        var upd = function(){ m.$('[name=monto]').value = (g && g.checked) || (cu && cu.checked) ? 0 : resta(m.$('[name=medio]').value); };
+        m.$('[name=medio]').addEventListener('change', upd);
         if (g) g.onchange = function(){ if (g.checked && cu) cu.checked = false; upd(); };
         if (cu) cu.onchange = function(){ if (cu.checked && g) g.checked = false; upd(); }; if (m.$('.bus')) refDe = buscador(m.$('.bus'), t.cliente_id); },
       onOk: async function(w){
@@ -389,7 +552,7 @@
     var m = modal({ title: 'Turno rápido', ok: 'Agendar', body:
       '<div class="fgrid">' + fld('Día', 'fecha', pre.fecha || AG.fecha || hoy(), { type: 'date' }) +
       fld('Barbero', 'barbero', '', { select: opts(activos.map(function(b){ return [b.id, b.nombre]; }), pre.barbero || activos[0].id) }) +
-      fld('Servicio', 'servicio', '', { select: opts(svcs.map(function(s){ return [s.id, s.nombre + ' · ' + money(s.precio)]; }), svcs[0].id) }) +
+      fld('Servicio', 'servicio', '', { select: opts(svcs.map(function(s){ return [s.id, s.nombre + ' · ' + precioSvcTxt(s)]; }), svcs[0].id) }) +
       fld('Hora', 'hora', '', { select: '' }) +
       fld('Otra hora', 'hora2', '', { type: 'time', hidden: true, attrs: ' step="300"' }) +
       fld('DNI', 'dni', '', { attrs: ' inputmode="numeric" autocomplete="off"', hint: 'Si ya vino, se completan sus datos solos.' }) +
@@ -409,8 +572,10 @@
           F('hora').innerHTML = (o.length ? opts(o, sel) : '<option value="">Sin horarios libres</option>') + '<option value="otra">Otra hora…</option>';
           if (!o.length) F('hora').value = 'otra';
           F('hora').onchange();
-          F('monto').value = s.precio;
+          montoTR();
         }
+        function montoTR(){ var s = servicio(F('servicio').value); if (s) F('monto').value = F('medio').value === 'efectivo' && K.efectivo(s) != null ? K.efectivo(s) : s.precio; }
+        F('medio').addEventListener('change', montoTR);
         F('hora').onchange = function(){ F('hora2').closest('.field').hidden = F('hora').value !== 'otra'; };
         ['fecha', 'barbero', 'servicio'].forEach(function(n){ F(n).addEventListener('change', function(){ pre.hora = null; horas().catch(fallo); }); });
         F('cobrar').onchange = function(){ md.$('#tr-cobro').hidden = !F('cobrar').checked; };
@@ -878,7 +1043,7 @@
     var html = '<div class="vh"><div><h1>Ajustes</h1><p class="sub">Servicios, horarios, fechas especiales y reservas online.</p></div></div>';
     html += '<div class="card"><h2>Servicios <button class="btn btn-primary btn-xs" data-a="svc-nuevo">' + ic('plus') + 'Servicio</button></h2><div class="rows">' + D.servicios.map(function(s){
       return '<div class="row"' + (s.activo ? '' : ' style="opacity:.5"') + '>' + (s.foto_url ? '<img src="' + esc(s.foto_url) + '" alt="" style="width:54px;height:54px;object-fit:contain;border-radius:10px;background:#000">' : '') +
-        '<div class="grow"><b>' + esc(s.nombre) + '</b><small>' + s.duracion + ' min · ' + money(s.precio) + (s.cuenta_fidelidad ? ' · suma sello' : ' · no suma sello') + (s.activo ? '' : ' · oculto') + '</small></div>' +
+        '<div class="grow"><b>' + esc(s.nombre) + '</b><small>' + s.duracion + ' min · ' + precioSvcTxt(s) + (s.cuenta_fidelidad ? ' · suma sello' : ' · no suma sello') + (s.activo ? '' : ' · oculto') + '</small></div>' +
         '<button class="btn btn-ghost btn-xs" data-a="svc" data-id="' + s.id + '">Editar</button></div>';
     }).join('') + '</div></div>';
     html += '<div class="card"><h2>Horario de todas las semanas <button class="btn btn-primary btn-xs" data-a="hor-guardar">Guardar horario</button></h2><div id="hor">' + DIAS.map(function(d){
@@ -963,7 +1128,9 @@
       '<label class="btn btn-ghost btn-sm" style="cursor:pointer">' + ic('camera') + 'Foto de referencia<input type="file" accept="image/*" id="es-file" hidden></label></div>' +
       '<div class="fgrid">' + fld('Nombre', 'nombre', d.nombre, { full: true }) + fld('Descripción', 'descripcion', d.descripcion, { area: true, full: true }) +
       fld('Duración', 'duracion', '', { select: opts([10, 15, 20, 30, 40, 45, 60, 75, 80, 90, 120, 150, 180].map(function(x){ return [x, x + ' min']; }), d.duracion) }) +
-      fld('Precio', 'precio', d.precio, { type: 'number', attrs: ' min="0" step="100"' }) + fld('Orden', 'orden', d.orden, { type: 'number', attrs: ' min="0"' }) + '</div>' +
+      fld('Precio por transferencia', 'precio', d.precio, { type: 'number', attrs: ' min="0" step="100"', hint: 'También Mercado Pago y tarjeta. La seña se calcula sobre este precio.' }) +
+      fld('Precio en efectivo', 'precio_efectivo', d.precio_efectivo == null ? '' : d.precio_efectivo, { type: 'number', attrs: ' min="0" step="100" placeholder="Igual"', hint: 'Dejalo vacío si es el mismo precio.' }) +
+      fld('Orden', 'orden', d.orden, { type: 'number', attrs: ' min="0"' }) + '</div>' +
       chk('Suma sello en el Club Kairo', 'fid', d.cuenta_fidelidad) + chk('Se puede reservar (visible en la web)', 'activo', d.activo),
       onOpen: function(m){
         m.$('#es-file').onchange = async function(){
@@ -975,6 +1142,10 @@
         var v = function(n){ return w.querySelector('[name=' + n + ']'); };
         var row = { nombre: v('nombre').value.trim(), descripcion: v('descripcion').value.trim() || null, duracion: +v('duracion').value, precio: num(v('precio').value), orden: parseInt(v('orden').value, 10) || 0, cuenta_fidelidad: v('fid').checked, activo: v('activo').checked, foto_url: foto };
         if (!row.nombre) throw new Error('Escribí el nombre');
+        var ef = v('precio_efectivo').value.trim();
+        row.precio_efectivo = ef === '' ? null : num(ef);
+        if (row.precio_efectivo != null && row.precio_efectivo > row.precio) throw new Error('El precio en efectivo no puede ser mayor que el de transferencia');
+        if (row.precio_efectivo === row.precio) row.precio_efectivo = null;
         if (s) await q(sb.from('servicios').update(row).eq('id', s.id)); else await q(sb.from('servicios').insert(row));
         toast('Servicio guardado'); refrescar();
       } });
@@ -1058,6 +1229,7 @@
     await cargarBase();
     $('login').hidden = true; $('boot').hidden = true; $('app').hidden = false;
     ir();
+    iniciarNovedades();
   }
   var olvido = false;
   $('login-forgot').onclick = function(){

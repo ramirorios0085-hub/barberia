@@ -33,7 +33,7 @@
         return '<a class="svc reveal' + (i % 3 ? ' d' + (i % 3) : '') + '" href="/reservar/?servicio=' + s.id + '">' +
           (s.foto_url ? '<img class="svc-img" src="' + K.esc(s.foto_url) + '" alt="" width="720" height="720" loading="lazy">' : '') +
           '<h3>' + K.esc(s.nombre) + '</h3><p>' + K.esc(s.descripcion || '') + '</p>' +
-          '<div class="foot"><span class="price"><small>' + s.duracion + ' min</small>' + K.money(s.precio) + '</span><span class="go" aria-hidden="true"><svg><use href="/img/icons.svg#arrow"/></svg></span></div></a>';
+          '<div class="foot"><span class="price"><small>' + s.duracion + ' min</small>' + (K.efectivo(s) != null ? K.money(K.efectivo(s)) + '<em class="ef">efectivo · ' + K.money(s.precio) + ' transferencia</em>' : K.money(s.precio)) + '</span><span class="go" aria-hidden="true"><svg><use href="/img/icons.svg#arrow"/></svg></span></div></a>';
       }).join('');
       $('svc-grid').classList.toggle('n2', K.servicios.length === 2);
       $('svc-grid').classList.toggle('n4', K.servicios.length >= 4);

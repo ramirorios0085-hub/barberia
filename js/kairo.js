@@ -28,6 +28,8 @@
   K.short = function(s){ var d = K.parse(s); return d.getDate() + '/' + (d.getMonth() + 1); };
   K.cap = function(s){ s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); };
   K.money = function(n){ n = Math.round(+n || 0); return (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('es-AR'); };
+  // Precio en efectivo (si es distinto del de transferencia / tarjeta). null = mismo precio.
+  K.efectivo = function(s){ return s && s.precio_efectivo != null && s.precio_efectivo !== '' && +s.precio_efectivo < +s.precio ? +s.precio_efectivo : null; };
   K.esc = function(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   K.digits = function(s){ return String(s || '').replace(/\D/g, ''); };
   K.telWa = function(t){ var d = K.digits(t); if (!d) return ''; if (d.indexOf('54') === 0) return d; d = d.replace(/^0/, '').replace(/^(\d{2,4})15/, '$1'); return '549' + d; };
@@ -72,7 +74,8 @@
     loading = Promise.all([
       K.get('config?select=clave,valor'),
       K.get('barberos?select=id,nombre,apodo,foto_url,orden&activo=eq.true&order=orden.asc'),
-      K.get('servicios?select=id,nombre,descripcion,duracion,precio,foto_url,orden&activo=eq.true&order=orden.asc'),
+      K.get('servicios?select=id,nombre,descripcion,duracion,precio,precio_efectivo,foto_url,orden&activo=eq.true&order=orden.asc')
+        .catch(function(){ return K.get('servicios?select=id,nombre,descripcion,duracion,precio,foto_url,orden&activo=eq.true&order=orden.asc'); }),
       K.get('horarios?select=dia,desde,hasta&order=dia.asc,desde.asc'),
       K.get('fechas_especiales?select=*&fecha=gte.' + hoy + '&order=fecha.asc')
     ]).then(function(r){
