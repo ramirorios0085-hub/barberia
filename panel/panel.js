@@ -1060,7 +1060,7 @@
     html += '<div class="grid2"><div class="card"><h2>Reservas online</h2>' +
       fld('Se puede reservar con hasta (días)', 'dias', tu.dias_adelante || 45, { type: 'number', attrs: ' min="1" max="120"' }) +
       fld('Minutos para pagar la seña', 'minpago', tu.minutos_pago || 20, { type: 'number', attrs: ' min="5" max="120"', hint: 'Si no paga en ese tiempo, el horario se libera.' }) +
-      fld('Intervalo entre horarios (min)', 'paso', tu.paso || 20, { select: opts([[10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min']], tu.paso || 20) }) +
+      fld('Intervalo entre horarios (min)', 'paso', tu.paso || 20, { select: opts([[10, '10 min'], [15, '15 min'], [20, '20 min'], [30, '30 min'], [40, '40 min'], [45, '45 min'], [60, '1 hora']], tu.paso || 20) }) +
       chk('Pedir seña en TODAS las reservas', 'sg', sg.activa) + '<div class="fgrid">' + fld('Seña', 'sgtipo', '', { select: opts([['pct', 'Porcentaje'], ['monto', 'Monto fijo']], sg.tipo || 'pct') }) + fld('Valor', 'sgvalor', sg.valor || 50, { type: 'number', attrs: ' min="0"' }) + '</div>' +
       fld('Cortes para el corte gratis (Club Kairo)', 'fid', meta(), { type: 'number', attrs: ' min="2" max="20"' }) +
       fld('Regalo de cumpleaños', 'regalo', (D.config.cumpleanos || {}).regalo || '', { attrs: ' placeholder="Ej: un corte gratis, 20% de descuento"', hint: 'Se ve en la reserva, en la tarjeta del cliente y en el saludo. Vacío = solo saludo.' }) +
