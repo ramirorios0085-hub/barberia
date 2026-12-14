@@ -662,6 +662,7 @@ create policy "barbero edita clientes" on public.clientes for update to authenti
 
 grant select, insert, update, delete on public.barberos_usuarios, public.dias_libres, public.actividad to authenticated;
 grant usage, select on sequence public.actividad_id_seq to authenticated;
+revoke select on public.dias_libres from anon;   -- Supabase da lectura completa por defecto: la web solo ve quién y qué día, no el motivo
 grant select (barbero_id, fecha) on public.dias_libres to anon;
 revoke all on function public.mi_barbero(), public.mis_clientes(uuid), public.resumen_cliente(uuid), public.cliente_dni(text, text, text) from public, anon;
 grant execute on function public.mi_barbero(), public.mis_clientes(uuid), public.resumen_cliente(uuid), public.cliente_dni(text, text, text) to authenticated;
