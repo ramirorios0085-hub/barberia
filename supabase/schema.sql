@@ -249,9 +249,15 @@ begin
     and not exists (select 1 from public.turnos t
                     where t.barbero_id = x.id and t.fecha = p_fecha and public.turno_activo(t)
                       and t.hora < p_hora + s.duracion and t.hora + t.duracion > p_hora)
+    and not exists (select 1 from public.dias_libres l where l.barbero_id = x.id and l.fecha = p_fecha)
   order by (select count(*) from public.turnos t where t.barbero_id = x.id and t.fecha = p_fecha and public.turno_activo(t)), x.orden
   limit 1;
-  if v_barbero is null then raise exception 'Ese horario se acaba de ocupar. Elegí otro, por favor.'; end if;
+  if v_barbero is null then
+    if p_barbero is not null and exists (select 1 from public.dias_libres l where l.barbero_id = p_barbero and l.fecha = p_fecha) then
+      raise exception 'Ese día el barbero no trabaja. Elegí otro día o "El que esté libre".';
+    end if;
+    raise exception 'Ese horario se acaba de ocupar. Elegí otro, por favor.';
+  end if;
 
   insert into public.clientes (dni, nombre, telefono, fecha_nacimiento) values (v_dni, v_nombre, v_tel, p_nacimiento)
   on conflict (dni) do update set telefono = coalesce(public.clientes.telefono, excluded.telefono),
@@ -453,6 +459,173 @@ grant execute on function public.marcar_avisado(uuid), public.resumen_diario(dat
 grant execute on function public.es_admin(), public.bloques_del_dia(date), public.agenda_publica(date, date),
   public.reservar(uuid, uuid, date, int, text, text, text, text, date), public.turno_publico(uuid), public.tarjeta(text)
   to anon, authenticated;
+
+-- ---------- Barberos con usuario propio, días libres y registro de actividad ----------
+-- Cada barbero puede entrar al panel con su mail: ve su agenda, sus días libres y sus clientes.
+-- Ramiro (admins) sigue viendo todo y puede auditar lo que hace cada uno.
+create table if not exists public.barberos_usuarios (
+  email text primary key,
+  barbero_id uuid not null unique references public.barberos(id) on delete cascade,
+  user_id uuid,
+  creado timestamptz not null default now()
+);
+
+-- Días que un barbero no trabaja: ese día no aparece en el turnero para él.
+create table if not exists public.dias_libres (
+  barbero_id uuid not null references public.barberos(id) on delete cascade,
+  fecha date not null,
+  nota text,
+  creado timestamptz not null default now(),
+  primary key (barbero_id, fecha)
+);
+
+-- Lo que hace cada barbero desde su usuario (Ramiro lo ve en Barberos → Actividad).
+create table if not exists public.actividad (
+  id bigserial primary key,
+  creado timestamptz not null default now(),
+  email text,
+  barbero_id uuid references public.barberos(id) on delete cascade,
+  accion text not null,
+  detalle text,
+  turno_id uuid
+);
+create index if not exists actividad_barbero_idx on public.actividad (barbero_id, creado desc);
+
+-- Barbero del usuario logueado (null si no es barbero)
+create or replace function public.mi_barbero() returns uuid
+language sql stable security definer set search_path = public as $$
+  select u.barbero_id from public.barberos_usuarios u
+  where lower(u.email) = lower(coalesce(auth.jwt() ->> 'email', '')) limit 1;
+$$;
+
+-- Clientes de un barbero (los que reservaron o se atendieron con él), con el resumen completo del Club Kairo.
+create or replace function public.mis_clientes(p_barbero uuid default null) returns setof public.clientes_resumen
+language sql stable security definer set search_path = public as $$
+  select r.* from public.clientes_resumen r
+  where exists (select 1 from public.turnos t where t.cliente_id = r.id
+                  and t.barbero_id = case when public.es_admin() then p_barbero else public.mi_barbero() end)
+$$;
+
+-- Resumen de un cliente para el barbero (solo si es cliente suyo)
+create or replace function public.resumen_cliente(p_id uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select to_jsonb(r) from public.clientes_resumen r
+  where r.id = p_id and (public.es_admin() or exists (select 1 from public.turnos t where t.cliente_id = r.id and t.barbero_id = public.mi_barbero()))
+$$;
+
+-- Busca un cliente por DNI y, si se pasa el nombre, lo crea si no existe (para el turno rápido del barbero).
+create or replace function public.cliente_dni(p_dni text, p_nombre text default null, p_tel text default null) returns jsonb
+language plpgsql volatile security definer set search_path = public as $$
+declare v_dni text := regexp_replace(coalesce(p_dni, ''), '\D', '', 'g');
+        v_tel text := nullif(regexp_replace(coalesce(p_tel, ''), '\D', '', 'g'), '');
+        c public.clientes; r jsonb;
+begin
+  if not public.es_admin() and public.mi_barbero() is null then raise exception 'Sin permiso'; end if;
+  if length(v_dni) < 7 or length(v_dni) > 9 then return null; end if;
+  select * into c from public.clientes where dni = v_dni;
+  if not found then
+    if length(btrim(coalesce(p_nombre, ''))) < 2 then return null; end if;
+    insert into public.clientes (dni, nombre, telefono) values (v_dni, btrim(regexp_replace(p_nombre, '\s+', ' ', 'g')), v_tel) returning * into c;
+  elsif v_tel is not null and c.telefono is distinct from v_tel and p_nombre is not null then
+    update public.clientes set telefono = v_tel where id = c.id returning * into c;
+  end if;
+  select to_jsonb(x) into r from public.clientes_resumen x where x.id = c.id;
+  return r;
+end $$;
+
+-- El barbero no cobra ni toca la plata: eso queda para Ramiro.
+create or replace function public.turnos_control_barbero() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if public.mi_barbero() is null or public.es_admin() then return new; end if;
+  if tg_op = 'INSERT' then
+    if new.estado = 'atendido' or new.cobrado is not null or new.gratis then raise exception 'Los cobros los registra Ramiro.'; end if;
+  elsif (new.estado = 'atendido' and old.estado is distinct from 'atendido') or new.cobrado is distinct from old.cobrado
+     or new.medio_pago is distinct from old.medio_pago or new.gratis is distinct from old.gratis
+     or new.pago_estado is distinct from old.pago_estado or new.sena is distinct from old.sena then
+    raise exception 'Los cobros los registra Ramiro.';
+  end if;
+  return new;
+end $$;
+drop trigger if exists turnos_control_barbero on public.turnos;
+create trigger turnos_control_barbero before insert or update on public.turnos
+  for each row execute function public.turnos_control_barbero();
+
+-- Registro de actividad de los barberos (lo que hace Ramiro no se registra)
+create or replace function public.registrar_actividad() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare b uuid := public.mi_barbero(); acc text; det text;
+  f date; h int; nom text; svc text; tid uuid;
+begin
+  if b is null or public.es_admin() then return null; end if;
+  if tg_table_name = 'turnos' then
+    if tg_op = 'DELETE' then f := old.fecha; h := old.hora; nom := old.nombre; svc := old.servicio_nombre; tid := old.id;
+    else f := new.fecha; h := new.hora; nom := new.nombre; svc := new.servicio_nombre; tid := new.id; end if;
+    acc := case when tg_op = 'INSERT' then 'Agendó un turno'
+                when tg_op = 'DELETE' then 'Borró un turno'
+                when new.estado is distinct from old.estado then
+                  case new.estado when 'cancelado' then 'Canceló un turno' when 'ausente' then 'Marcó que no vino'
+                                  when 'confirmado' then case when old.estado in ('cancelado','ausente') then 'Volvió a activar un turno' else 'Confirmó un turno' end
+                                  else 'Cambió un turno a ' || new.estado end
+                when new.fecha is distinct from old.fecha or new.hora is distinct from old.hora then 'Movió un turno'
+                else 'Editó un turno' end;
+    det := coalesce(nom, 'Sin nombre') || ' · ' || to_char(f, 'DD/MM') || ' ' || (h / 60) || ':' || lpad((h % 60)::text, 2, '0') || coalesce(' · ' || svc, '');
+    if tg_op = 'UPDATE' and (new.fecha is distinct from old.fecha or new.hora is distinct from old.hora) then
+      det := det || ' (antes ' || to_char(old.fecha, 'DD/MM') || ' ' || (old.hora / 60) || ':' || lpad((old.hora % 60)::text, 2, '0') || ')';
+    end if;
+  elsif tg_table_name = 'dias_libres' then
+    if tg_op = 'DELETE' then acc := 'Volvió a habilitar un día'; det := to_char(old.fecha, 'DD/MM');
+    else acc := 'Marcó un día libre'; det := to_char(new.fecha, 'DD/MM') || coalesce(' · ' || new.nota, ''); end if;
+  elsif tg_table_name = 'clientes' then
+    acc := 'Editó los datos de un cliente'; det := new.nombre;
+  else return null; end if;
+  insert into public.actividad (email, barbero_id, accion, detalle, turno_id) values (auth.jwt() ->> 'email', b, acc, det, tid);
+  return null;
+end $$;
+drop trigger if exists actividad_turnos on public.turnos;
+create trigger actividad_turnos after insert or update or delete on public.turnos for each row execute function public.registrar_actividad();
+drop trigger if exists actividad_dias on public.dias_libres;
+create trigger actividad_dias after insert or delete on public.dias_libres for each row execute function public.registrar_actividad();
+drop trigger if exists actividad_clientes on public.clientes;
+create trigger actividad_clientes after update on public.clientes for each row execute function public.registrar_actividad();
+
+-- Permisos
+alter table public.barberos_usuarios enable row level security;
+alter table public.dias_libres enable row level security;
+alter table public.actividad enable row level security;
+do $$
+declare tb text;
+begin
+  foreach tb in array array['barberos_usuarios','dias_libres','actividad'] loop
+    execute format('drop policy if exists "admin total" on public.%I', tb);
+    execute format('create policy "admin total" on public.%I for all to authenticated using (public.es_admin()) with check (public.es_admin())', tb);
+  end loop;
+end $$;
+drop policy if exists "lectura publica" on public.dias_libres;
+create policy "lectura publica" on public.dias_libres for select to anon, authenticated using (true);
+drop policy if exists "barbero sus dias" on public.dias_libres;
+create policy "barbero sus dias" on public.dias_libres for all to authenticated
+  using (barbero_id = public.mi_barbero()) with check (barbero_id = public.mi_barbero());
+drop policy if exists "barbero sus turnos" on public.turnos;
+create policy "barbero sus turnos" on public.turnos for select to authenticated using (barbero_id = public.mi_barbero());
+drop policy if exists "barbero agenda" on public.turnos;
+create policy "barbero agenda" on public.turnos for insert to authenticated with check (barbero_id = public.mi_barbero() and origen = 'panel');
+drop policy if exists "barbero edita" on public.turnos;
+create policy "barbero edita" on public.turnos for update to authenticated
+  using (barbero_id = public.mi_barbero()) with check (barbero_id = public.mi_barbero());
+drop policy if exists "barbero sus clientes" on public.clientes;
+create policy "barbero sus clientes" on public.clientes for select to authenticated
+  using (exists (select 1 from public.turnos t where t.cliente_id = clientes.id and t.barbero_id = public.mi_barbero()));
+drop policy if exists "barbero edita clientes" on public.clientes;
+create policy "barbero edita clientes" on public.clientes for update to authenticated
+  using (exists (select 1 from public.turnos t where t.cliente_id = clientes.id and t.barbero_id = public.mi_barbero()))
+  with check (exists (select 1 from public.turnos t where t.cliente_id = clientes.id and t.barbero_id = public.mi_barbero()));
+
+grant select, insert, update, delete on public.barberos_usuarios, public.dias_libres, public.actividad to authenticated;
+grant usage, select on sequence public.actividad_id_seq to authenticated;
+grant select (barbero_id, fecha) on public.dias_libres to anon;
+revoke all on function public.mi_barbero(), public.mis_clientes(uuid), public.resumen_cliente(uuid), public.cliente_dni(text, text, text) from public, anon;
+grant execute on function public.mi_barbero(), public.mis_clientes(uuid), public.resumen_cliente(uuid), public.cliente_dni(text, text, text) to authenticated;
 
 -- ---------- Fotos (barberos y servicios) ----------
 insert into storage.buckets (id, name, public) values ('fotos', 'fotos', true) on conflict (id) do nothing;

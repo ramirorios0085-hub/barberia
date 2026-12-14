@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/site.css?v=6">
-<link rel="stylesheet" href="/panel/panel.css?v=6">
+<link rel="stylesheet" href="/panel/panel.css?v=9">
 </head>
 <body class="pn">
 
@@ -52,6 +52,7 @@
       <a href="#novedades" data-v="novedades"><svg aria-hidden="true"><use href="/img/icons.svg#bell"/></svg>Novedades<span class="nbadge" id="nov-n" hidden></span></a>
       <a href="#caja" data-v="caja"><svg aria-hidden="true"><use href="/img/icons.svg#cash"/></svg>Caja</a>
       <a href="#clientes" data-v="clientes"><svg aria-hidden="true"><use href="/img/icons.svg#people"/></svg>Clientes</a>
+      <a href="#dias" data-v="dias"><svg aria-hidden="true"><use href="/img/icons.svg#clock"/></svg>Días libres</a>
       <a href="#gastos" data-v="gastos"><svg aria-hidden="true"><use href="/img/icons.svg#card"/></svg>Gastos</a>
       <a href="#stock" data-v="stock"><svg aria-hidden="true"><use href="/img/icons.svg#bag"/></svg>Stock</a>
       <a href="#barberos" data-v="barberos"><svg aria-hidden="true"><use href="/img/icons.svg#user"/></svg>Barberos</a>
@@ -59,6 +60,7 @@
     </nav>
     <div class="side-foot"><span id="who"></span><button type="button" class="linkbtn" id="logout">Salir</button></div>
   </aside>
+  <div class="como-bar" id="como-bar" hidden><span>Estás en el panel de <b></b></span><button type="button" id="como-salir">Volver</button></div>
   <main class="main" id="main"></main>
   <button type="button" class="fab-add" id="fab-add"><svg aria-hidden="true"><use href="/img/icons.svg#plus"/></svg><span>Turno</span></button>
 </div>
@@ -69,7 +71,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@2.0.4/dist/qrcode.js"></script>
-<script src="/js/kairo.js?v=6"></script>
-<script src="/panel/panel.js?v=7"></script>
+<script src="/js/kairo.js?v=8"></script>
+<script src="/panel/panel.js?v=9"></script>
 </body>
 </html>

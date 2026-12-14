@@ -85,7 +85,7 @@
 
   function diaInfo(ds){
     var hoy = K.now().ds, lim = K.addDays(hoy, K.DIAS_ADELANTE);
-    if (ds < hoy || ds > lim || !K.isOpenDay(ds)) return { off: true };
+    if (ds < hoy || ds > lim || !K.isOpenDay(ds) || (S.barbero && K.libre(ds, S.barbero))) return { off: true };
     var n = K.slots(ds, svc().duracion, S.barbero, agenda[ds]).length;
     return { off: !n, full: !n, few: n > 0 && n <= 3, pay: !!K.requierePago(ds) };
   }

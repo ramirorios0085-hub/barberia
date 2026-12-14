@@ -77,7 +77,8 @@
       K.get('servicios?select=id,nombre,descripcion,duracion,precio,precio_efectivo,foto_url,orden&activo=eq.true&order=orden.asc')
         .catch(function(){ return K.get('servicios?select=id,nombre,descripcion,duracion,precio,foto_url,orden&activo=eq.true&order=orden.asc'); }),
       K.get('horarios?select=dia,desde,hasta&order=dia.asc,desde.asc'),
-      K.get('fechas_especiales?select=*&fecha=gte.' + hoy + '&order=fecha.asc')
+      K.get('fechas_especiales?select=*&fecha=gte.' + hoy + '&order=fecha.asc'),
+      K.get('dias_libres?select=barbero_id,fecha&fecha=gte.' + hoy).catch(function(){ return []; })
     ]).then(function(r){
       var cfg = {}; (r[0] || []).forEach(function(c){ cfg[c.clave] = c.valor; });
       if (cfg.negocio) Object.keys(cfg.negocio).forEach(function(k){ if (cfg.negocio[k]) K.CFG[k] = cfg.negocio[k]; });
@@ -87,6 +88,7 @@
       K.barberos = r[1] || []; K.servicios = r[2] || [];
       K.HOURS = {}; (r[3] || []).forEach(function(h){ (K.HOURS[h.dia] = K.HOURS[h.dia] || []).push([h.desde, h.hasta]); });
       K.especiales = {}; (r[4] || []).forEach(function(f){ K.especiales[f.fecha] = f; });
+      K.setLibres(r[5]);
       return K;
     });
     return loading;
@@ -106,6 +108,14 @@
     if (fe) { if (fe.cerrado) return []; if (fe.bloques && fe.bloques.length) return fe.bloques; }
     return (K.HOURS && K.HOURS[K.parse(ds).getDay()]) || [];
   };
+  // Cada cuántos minutos empiezan los turnos: por fecha especial, por día de la semana o el general.
+  K.paso = function(ds){
+    var t = (K.config && K.config.turnos) || {}, pf = t.pasos_fecha || {}, pd = t.pasos || {};
+    return +pf[ds] || +pd[K.parse(ds).getDay()] || K.STEP || 20;
+  };
+  // Días que un barbero no trabaja: { '2026-12-23': [barbero_id, …] }
+  K.setLibres = function(rows){ K.libres = {}; (rows || []).forEach(function(l){ (K.libres[l.fecha] = K.libres[l.fecha] || []).push(l.barbero_id); }); };
+  K.libre = function(ds, barberoId){ return !!(K.libres && K.libres[ds] && K.libres[ds].indexOf(barberoId) > -1); };
   K.isOpenDay = function(ds){ return K.blocks(ds).length > 0; };
   K.especial = function(ds){ return (K.especiales && K.especiales[ds]) || null; };
   K.requierePago = function(ds){
@@ -122,8 +132,8 @@
   // Horarios libres de un día para un servicio. barberoId null = cualquiera.
   // Devuelve [{ t: minutos, libres: [ids de barberos libres] }]
   K.slots = function(ds, dur, barberoId, tomados){
-    var n = K.now(), out = [], step = K.STEP || 20;
-    var barbs = (K.barberos || []).filter(function(b){ return !barberoId || b.id === barberoId; });
+    var n = K.now(), out = [], step = K.paso(ds);
+    var barbs = (K.barberos || []).filter(function(b){ return (!barberoId || b.id === barberoId) && !K.libre(ds, b.id); });
     tomados = tomados || [];
     K.blocks(ds).forEach(function(bl){
       for (var t = bl[0]; t + dur <= bl[1]; t += step) {
