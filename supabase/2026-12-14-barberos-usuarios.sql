@@ -32,6 +32,8 @@ create table if not exists public.actividad (
 );
 create index if not exists actividad_barbero_idx on public.actividad (barbero_id, creado desc);
 
+alter table public.turnos add column if not exists recordado timestamptz;  -- cuándo se le mandó el recordatorio por WhatsApp
+
 -- Barbero del usuario logueado (null si no es barbero)
 create or replace function public.mi_barbero() returns uuid
 language sql stable security definer set search_path = public as $$
@@ -109,6 +111,7 @@ begin
                                   when 'confirmado' then case when old.estado in ('cancelado','ausente') then 'Volvió a activar un turno' else 'Confirmó un turno' end
                                   else 'Cambió un turno a ' || new.estado end
                 when new.fecha is distinct from old.fecha or new.hora is distinct from old.hora then 'Movió un turno'
+                when new.recordado is distinct from old.recordado then 'Le mandó el recordatorio'
                 else 'Editó un turno' end;
     det := coalesce(nom, 'Sin nombre') || ' · ' || to_char(f, 'DD/MM') || ' ' || (h / 60) || ':' || lpad((h % 60)::text, 2, '0') || coalesce(' · ' || svc, '');
     if tg_op = 'UPDATE' and (new.fecha is distinct from old.fecha or new.hora is distinct from old.hora) then

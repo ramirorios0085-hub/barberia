@@ -527,6 +527,8 @@ create table if not exists public.actividad (
 );
 create index if not exists actividad_barbero_idx on public.actividad (barbero_id, creado desc);
 
+alter table public.turnos add column if not exists recordado timestamptz;  -- cuándo se le mandó el recordatorio por WhatsApp
+
 -- Barbero del usuario logueado (null si no es barbero)
 create or replace function public.mi_barbero() returns uuid
 language sql stable security definer set search_path = public as $$
@@ -604,6 +606,7 @@ begin
                                   when 'confirmado' then case when old.estado in ('cancelado','ausente') then 'Volvió a activar un turno' else 'Confirmó un turno' end
                                   else 'Cambió un turno a ' || new.estado end
                 when new.fecha is distinct from old.fecha or new.hora is distinct from old.hora then 'Movió un turno'
+                when new.recordado is distinct from old.recordado then 'Le mandó el recordatorio'
                 else 'Editó un turno' end;
     det := coalesce(nom, 'Sin nombre') || ' · ' || to_char(f, 'DD/MM') || ' ' || (h / 60) || ':' || lpad((h % 60)::text, 2, '0') || coalesce(' · ' || svc, '');
     if tg_op = 'UPDATE' and (new.fecha is distinct from old.fecha or new.hora is distinct from old.hora) then
@@ -662,6 +665,24 @@ grant usage, select on sequence public.actividad_id_seq to authenticated;
 grant select (barbero_id, fecha) on public.dias_libres to anon;
 revoke all on function public.mi_barbero(), public.mis_clientes(uuid), public.resumen_cliente(uuid), public.cliente_dni(text, text, text) from public, anon;
 grant execute on function public.mi_barbero(), public.mis_clientes(uuid), public.resumen_cliente(uuid), public.cliente_dni(text, text, text) to authenticated;
+
+-- Mensajes: recordatorios de turnos enviados y recordatorios para el equipo (llegan por Telegram cada mañana).
+alter table public.turnos add column if not exists recordado timestamptz;
+create table if not exists public.recordatorios (
+  id bigserial primary key,
+  texto text not null,
+  fecha date not null,
+  repetir text not null default 'no' check (repetir in ('no','semana','mes')),
+  hecho boolean not null default false,
+  barbero_id uuid references public.barberos(id) on delete cascade,   -- null = para Ramiro (todos los Telegram generales)
+  creado timestamptz not null default now()
+);
+create index if not exists recordatorios_fecha_idx on public.recordatorios (hecho, fecha);
+alter table public.recordatorios enable row level security;
+drop policy if exists "admin total" on public.recordatorios;
+create policy "admin total" on public.recordatorios for all to authenticated using (public.es_admin()) with check (public.es_admin());
+grant select, insert, update, delete on public.recordatorios to authenticated;
+grant usage, select on sequence public.recordatorios_id_seq to authenticated;
 
 -- ---------- Fotos (barberos y servicios) ----------
 insert into storage.buckets (id, name, public) values ('fotos', 'fotos', true) on conflict (id) do nothing;

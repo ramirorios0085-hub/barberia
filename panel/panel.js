@@ -72,10 +72,31 @@
     if (!f) return 999; var h = K.parse(hoy()), d = new Date(h.getFullYear(), +f.slice(5, 7) - 1, +f.slice(8, 10));
     if (d < h) d.setFullYear(h.getFullYear() + 1); return Math.round((d - h) / 864e5);
   }
-  function msgCumple(c){
-    return '¡Feliz cumple, ' + String(c.nombre || '').split(' ')[0] + '! 🎂 Te saluda todo el equipo de ' + K.CFG.nombre + '.' +
-      (regalo() ? ' Este mes te regalamos ' + regalo() + ': reservá cuando quieras en ' + location.origin + '/reservar/ y avisanos que es tu cumple.' : '');
+  // ---------- plantillas de mensajes (Mensajes → Plantillas) ----------
+  var PLANT = {
+    confirmacion: ['Confirmación de turno', 'Hola {nombre}! Te confirmamos tu turno en {negocio}:\n📅 {dia} a las {hora} h\n✂️ {servicio} con {barbero}\n📍 {direccion}\n\nSi no podés venir, avisanos por acá así liberamos el horario. ¡Te esperamos!'],
+    recordatorio: ['Recordatorio del turno', 'Hola {nombre}! Te recordamos tu turno de {cuando} a las {hora} h en {negocio} ({direccion}). ¿Venís? 💈'],
+    cumple: ['Feliz cumpleaños', '¡Feliz cumple, {nombre}! 🎂 Te saluda todo el equipo de {negocio}.{regalo}'],
+    vuelve: ['Te extrañamos', 'Hola {nombre}! Hace un tiempo que no te vemos por {negocio} 💈 ¿Arreglamos un corte? Reservá en un minuto acá: {reservar}'],
+    vence: ['Sellos por vencer', 'Hola {nombre}! Te escribimos de {negocio} 💈 Tenés {sellos} sellos en tu tarjeta del Club Kairo que vencen el {vence}. Reservá antes y no los perdés: te faltan {faltan} para {premio}.\nReservá acá: {reservar}'],
+    premio: ['Premio sin usar', 'Hola {nombre}! Tenés tu premio del Club Kairo esperándote en {negocio}: {premio} 🎁 Reservá y avisanos que lo querés usar: {reservar}'],
+    promo: ['Promo o novedad', 'Hola {nombre}! Te escribimos de {negocio} 💈 (Escribí acá la promo o la novedad). Reservá en {reservar}']
+  };
+  var VARS_AYUDA = '{nombre} {negocio} {dia} {hora} {cuando} {servicio} {barbero} {direccion} {reservar} {sellos} {faltan} {premio} {vence} {tarjeta} {regalo}';
+  function plantilla(k){ var m = D.config.mensajes || {}; return (m[k] && String(m[k]).trim()) || PLANT[k][1]; }
+  function llenar(tpl, v){ return String(tpl).replace(/\{(\w+)\}/g, function(a, k){ return v[k] != null ? v[k] : a; }); }
+  function primerNombre(n){ return String(n || '').trim().split(' ')[0]; }
+  function varsBase(){ return { negocio: K.CFG.nombre, direccion: K.CFG.direccion + ', ' + K.CFG.ciudad, reservar: location.origin + '/reservar/' }; }
+  function varsTurno(t){
+    var b = barbero(t.barbero_id), dl = K.dayLabel(t.fecha);
+    return Object.assign(varsBase(), { nombre: primerNombre(t.nombre), dia: K.cap(K.nice(t.fecha)), cuando: dl === 'hoy' || dl === 'mañana' ? dl : K.nice(t.fecha), hora: K.hm(t.hora), servicio: t.servicio_nombre || '', barbero: b ? b.nombre : '' });
   }
+  function varsCliente(c){
+    var e = club(c);
+    return Object.assign(varsBase(), { nombre: primerNombre(c.nombre), sellos: e.s, faltan: Math.max(0, meta() - e.s), premio: premio().toLowerCase(), vence: e.v ? K.short(e.v) : '', tarjeta: c.token ? linkTarjeta(c) : '',
+      regalo: regalo() ? ' Este mes te regalamos ' + regalo() + ': reservá cuando quieras en ' + location.origin + '/reservar/ y avisanos que es tu cumple.' : '' });
+  }
+  function msgCumple(c){ return llenar(plantilla('cumple'), varsCliente(c)); }
   function linkTarjeta(c){ return location.origin + '/cliente/?t=' + c.token; }
   function waCliente(tel, msg){ return K.waLink(msg, K.telWa(tel)); }
 
@@ -150,19 +171,9 @@
   }
 
   // ---------- mensajes de WhatsApp ----------
-  function msgConfirm(t){
-    return 'Hola ' + String(t.nombre || '').split(' ')[0] + '! Te confirmamos tu turno en ' + K.CFG.nombre + ':\n' +
-      '📅 ' + K.cap(K.nice(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h\n✂️ ' + (t.servicio_nombre || '') + (barbero(t.barbero_id) ? ' con ' + barbero(t.barbero_id).nombre : '') + '\n' +
-      '📍 ' + K.CFG.direccion + ', ' + K.CFG.ciudad + '\n\nSi no podés venir, avisanos por acá así liberamos el horario. ¡Te esperamos!';
-  }
-  function msgVence(c){
-    var e = club(c);
-    return 'Hola ' + String(c.nombre || '').split(' ')[0] + '! Te escribimos de ' + K.CFG.nombre + ' 💈 Tenés ' + e.s + ' sello' + (e.s === 1 ? '' : 's') + ' en tu tarjeta del Club Kairo que vence' + (e.s === 1 ? '' : 'n') + ' el ' + K.short(e.v) +
-      '. Reservá antes y no lo' + (e.s === 1 ? '' : 's') + ' perdés: te ' + (meta() - e.s === 1 ? 'falta 1' : 'faltan ' + (meta() - e.s)) + ' para ' + premio().toLowerCase() + '.\nReservá acá: ' + location.origin + '/reservar/';
-  }
-  function msgRecordatorio(t){
-    return 'Hola ' + String(t.nombre || '').split(' ')[0] + '! Te recordamos tu turno de ' + (K.dayLabel(t.fecha) === 'hoy' ? 'hoy' : K.dayLabel(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h en ' + K.CFG.nombre + ' (' + K.CFG.direccion + '). ¿Venís? 💈';
-  }
+  function msgConfirm(t){ return llenar(plantilla('confirmacion'), varsTurno(t)); }
+  function msgVence(c){ return llenar(plantilla('vence'), varsCliente(c)); }
+  function msgRecordatorio(t){ return llenar(plantilla('recordatorio'), varsTurno(t)); }
   function msgTarjeta(c, r){
     var m = meta(), e = club(r), ph = proxHito(e.s);
     return 'Hola ' + String(c.nombre || '').split(' ')[0] + '! Esta es tu tarjeta del Club Kairo de ' + K.CFG.nombre + ' 💈\n' +
@@ -226,7 +237,7 @@
     Promise.resolve(V[v]()).catch(fallo);
   }
   window.addEventListener('hashchange', ir);
-  var BARB_V = ['agenda', 'novedades', 'clientes', 'dias'];
+  var BARB_V = ['agenda', 'novedades', 'mensajes', 'clientes', 'dias'];
   function pintarTabs(){
     var b = vistaBarbero();
     document.querySelectorAll('#tabs a').forEach(function(a){ a.hidden = !!b && BARB_V.indexOf(a.dataset.v) < 0; });
@@ -330,6 +341,15 @@
       if (!AG.ocultos) html += '<div class="ag" style="margin-top:8px">' + lista.filter(function(t){ return !activo(t); }).map(tarjetaTurno).join('') + '</div>';
     }
     main.innerHTML = html;
+    if (ROL.admin && !ROL.como && d === h0) {
+      q(sb.from('recordatorios').select('*').eq('hecho', false).lte('fecha', h0).order('fecha')).then(function(rs){
+        if (!rs.length || vista !== 'agenda' || !$('ag-fecha')) return;
+        var box = document.createElement('div'); box.className = 'info recs';
+        box.innerHTML = '<b>📝 Para hoy:</b> ' + rs.map(function(r){ return '<span>' + esc(r.texto) + (r.fecha < h0 ? ' <small>(atrasado)</small>' : '') + ' <button class="linkbtn" data-rh="' + r.id + '">Hecho</button></span>'; }).join('');
+        main.querySelector('.kpis').insertAdjacentElement('beforebegin', box);
+        box.onclick = async function(ev){ var x = ev.target.closest('[data-rh]'); if (!x) return; ev.stopPropagation(); try { await recHecho(rs.filter(function(r){ return String(r.id) === x.dataset.rh; })[0]); x.closest('span').remove(); if (!box.querySelector('span')) box.remove(); toast('Listo'); } catch(err){ fallo(err); } };
+      }).catch(function(){});
+    }
     var porId = {}; turnos.forEach(function(t){ porId[t.id] = t; });
     $('ag-fecha').onchange = function(){ if (this.value) { AG.fecha = this.value; refrescar(); } };
     clickAgenda(porId, d);
@@ -1139,6 +1159,158 @@
 
 
   // =====================================================================
+  //  MENSAJES: recordatorios a clientes, campañas por WhatsApp, plantillas, recordatorios del equipo y Telegram
+  // =====================================================================
+  var MS = { dia: 1, aud: 'vuelve', dias: 45, texto: {} };
+  function enviadosCamp(){ try { return JSON.parse(localStorage.getItem('kairo:camp:' + MS.aud) || '{}'); } catch(e){ return {}; } }
+  function guardarCamp(o){ try { localStorage.setItem('kairo:camp:' + MS.aud, JSON.stringify(o)); } catch(e){} }
+  function sigFecha(f, rep){ var d = K.parse(f), h = hoy(); do { if (rep === 'semana') d.setDate(d.getDate() + 7); else d.setMonth(d.getMonth() + 1); } while (K.iso(d) <= h); return K.iso(d); }
+  async function recHecho(r){
+    if (r.repetir && r.repetir !== 'no') await q(sb.from('recordatorios').update({ fecha: sigFecha(r.fecha, r.repetir) }).eq('id', r.id));
+    else await q(sb.from('recordatorios').update({ hecho: true }).eq('id', r.id));
+  }
+  var AUDS = [['vuelve', 'No vienen hace tiempo', 'vuelve'], ['cumple', 'Cumplen esta semana', 'cumple'], ['vence', 'Sellos por vencer', 'vence'], ['premio', 'Premio sin usar', 'premio'], ['todos', 'Todos (promo)', 'promo']];
+  V.mensajes = async function(){
+    var h = hoy(), vb = vistaBarbero(), adm = ROL.admin && !ROL.como;
+    var fecha = K.addDays(h, MS.dia);
+    var tq = sb.from('turnos').select('*').eq('fecha', fecha).order('hora'); if (vb) tq = tq.eq('barbero_id', vb);
+    var res = await Promise.all([
+      q(tq),
+      adm ? q(sb.from('recordatorios').select('*').eq('hecho', false).order('fecha')).catch(function(){ return null; }) : null,
+      adm ? q(sb.from('telegram_chats').select('*').order('creado')).catch(function(){ return []; }) : [],
+      adm ? todo(function(){ return sb.from('clientes_resumen').select('*').order('nombre'); }) : [],
+      adm ? q(sb.from('turnos').select('cliente_id,estado,pago_estado,creado').gte('fecha', h)) : []
+    ]);
+    var turnos = res[0].filter(function(t){ return activo(t) && porAtender(t); }), recs = res[1], tchats = res[2], clientes = res[3], futuros = {};
+    res[4].filter(activo).forEach(function(t){ if (t.cliente_id) futuros[t.cliente_id] = 1; });
+    var locales = {}; try { locales = JSON.parse(localStorage.getItem('kairo:recordados') || '{}'); } catch(e){}
+    var yaRec = function(t){ return t.recordado || locales[t.id]; };
+    var env = turnos.filter(yaRec).length;
+    var html = '<div class="vh"><div><h1>Mensajes</h1><p class="sub">' + (adm ? 'WhatsApp a tus clientes, recordatorios y avisos por Telegram para el equipo.' : 'Recordatorios por WhatsApp a tus clientes.') + '</p></div></div>';
+
+    // 1 · recordatorios de turnos
+    html += '<div class="card"><h2>Recordatorios de turnos <small>' + env + ' de ' + turnos.length + ' enviados</small></h2>' +
+      '<div class="bar" style="margin-bottom:10px"><div class="seg">' + [[0, 'Hoy'], [1, 'Mañana'], [2, 'Pasado']].map(function(x){ return '<button data-a="ms-dia" data-n="' + x[0] + '" class="' + (MS.dia === x[0] ? 'on' : '') + '">' + x[1] + '</button>'; }).join('') + '</div></div>' +
+      '<p class="muted" style="font-size:14px;margin-bottom:8px">' + K.cap(K.nice(fecha)) + '. Tocá cada uno: se abre WhatsApp con el mensaje listo y queda marcado como enviado. Menos ausencias, más turnos aprovechados.</p><div class="rows">' +
+      (turnos.length ? turnos.map(function(t){
+        var r = yaRec(t);
+        return '<div class="row' + (r ? ' sent' : '') + '"><div class="grow"><b>' + K.hm(t.hora) + ' · ' + esc(t.nombre || 'Sin nombre') + '</b><small>' + esc(t.servicio_nombre || '') + (vb ? '' : ' · ' + esc(nombreCorto(barbero(t.barbero_id)))) + (r ? ' · enviado' : '') + '</small></div>' +
+          (t.telefono ? '<a class="btn ' + (r ? 'btn-ghost' : 'btn-wa') + ' btn-xs" target="_blank" rel="noopener" data-rec="' + t.id + '" href="' + waCliente(t.telefono, msgRecordatorio(t)) + '">' + ic(r ? 'check' : 'wa') + (r ? 'Reenviar' : 'Recordar') + '</a>' : '<small class="muted">sin WhatsApp</small>') + '</div>';
+      }).join('') : '<div class="empty-s">No hay turnos para ese día.</div>') + '</div></div>';
+
+    if (adm) {
+      // 2 · campañas
+      var lim = K.addDays(h, -MS.dias), lim15 = K.addDays(h, 15);
+      var aud = clientes.filter(function(c){
+        if (!c.telefono) return false;
+        var e = club(c);
+        if (MS.aud === 'vuelve') return c.ultima && c.ultima < lim && !futuros[c.id];
+        if (MS.aud === 'cumple') return c.fecha_nacimiento && diasAlCumple(c.fecha_nacimiento) <= 7;
+        if (MS.aud === 'vence') return e.v && e.s && e.v <= lim15;
+        if (MS.aud === 'premio') return e.d > 0;
+        return true;
+      });
+      var A = AUDS.filter(function(a){ return a[0] === MS.aud; })[0], txt = MS.texto[MS.aud] != null ? MS.texto[MS.aud] : plantilla(A[2]), envc = enviadosCamp();
+      var hechos = aud.filter(function(c){ return envc[c.id]; }).length;
+      html += '<div class="card" id="camp"><h2>Campañas por WhatsApp <small>' + hechos + ' de ' + aud.length + ' enviados</small></h2>' +
+        '<p class="muted" style="font-size:14px;margin-bottom:10px">Elegí a quién escribirle, revisá el mensaje y mandalo uno por uno. Cada envío queda marcado para seguir después.</p>' +
+        '<div class="bar" style="margin-bottom:10px"><div class="seg">' + AUDS.map(function(a){ return '<button data-a="ms-aud" data-v="' + a[0] + '" class="' + (MS.aud === a[0] ? 'on' : '') + '">' + a[1] + '</button>'; }).join('') + '</div>' +
+        (MS.aud === 'vuelve' ? '<select class="dinput" id="ms-dias" aria-label="Días sin venir">' + opts([[30, '+30 días sin venir'], [45, '+45 días sin venir'], [60, '+60 días sin venir'], [90, '+90 días sin venir']], MS.dias) + '</select>' : '') + '</div>' +
+        '<div class="field"><label for="ms-texto">Mensaje <small>({nombre} se cambia por el nombre de cada uno)</small></label><textarea id="ms-texto" rows="4">' + esc(txt) + '</textarea>' +
+        '<span class="hint">Se pueden usar: ' + VARS_AYUDA + '. <button type="button" class="linkbtn" data-a="ms-tpl">Guardar como plantilla</button></span></div>' +
+        '<div class="rows" id="ms-lista">' + (aud.length ? aud.slice(0, 200).map(function(c){
+          var e = club(c), info = MS.aud === 'vuelve' ? 'última visita ' + K.short(c.ultima) : MS.aud === 'cumple' ? '🎂 ' + cumpleTxt(c.fecha_nacimiento) : MS.aud === 'vence' ? e.s + ' sellos · vencen el ' + K.short(e.v) : MS.aud === 'premio' ? '🎁 ' + esc(premio()) : (c.visitas ? c.visitas + ' visitas' : 'sin visitas');
+          return '<div class="row' + (envc[c.id] ? ' sent' : '') + '"><div class="grow"><b>' + esc(c.nombre) + '</b><small>' + info + (envc[c.id] ? ' · enviado' : '') + '</small></div><a class="btn ' + (envc[c.id] ? 'btn-ghost' : 'btn-wa') + ' btn-xs" target="_blank" rel="noopener" data-camp="' + c.id + '" href="#">' + ic(envc[c.id] ? 'check' : 'wa') + (envc[c.id] ? 'Reenviar' : 'Enviar') + '</a></div>';
+        }).join('') : '<div class="empty-s">No hay clientes en este grupo ahora.</div>') + '</div>' +
+        (hechos ? '<p style="margin-top:10px"><button class="linkbtn" data-a="ms-reset">Empezar la campaña de nuevo</button></p>' : '') + '</div>';
+
+      // 3 · recordatorios del equipo
+      html += '<div class="card"><h2>Recordatorios para el equipo</h2><p class="muted" style="font-size:14px;margin-bottom:10px">Pagos, pedidos a proveedores, cosas para no olvidar. Llegan en el resumen de las 8 de la mañana por Telegram y aparecen arriba de la agenda ese día.</p>' +
+        (recs === null ? '<div class="empty-s">Para usar esto falta correr en Supabase el SQL supabase/2026-12-14-mensajes.sql.</div>' :
+        '<div class="fgrid">' + fld('Qué hay que hacer', 'rc-texto', '', { attrs: ' maxlength="140" placeholder="Ej: pagar el alquiler, pedir ceras"', full: true }) + fld('Día', 'rc-fecha', h, { type: 'date' }) +
+        fld('Se repite', 'rc-rep', '', { select: opts([['no', 'Una sola vez'], ['semana', 'Todas las semanas'], ['mes', 'Todos los meses']], 'no') }) +
+        fld('Para', 'rc-para', '', { select: opts([['', 'Ramiro (avisos generales)']].concat(D.barberos.filter(function(b){ return b.activo; }).map(function(b){ return [b.id, nombreCorto(b) + ' (su Telegram)']; })), '') }) + '</div>' +
+        '<button class="btn btn-primary btn-sm" data-a="rc-nuevo">' + ic('plus') + 'Agregar recordatorio</button>' +
+        '<div class="rows" style="margin-top:12px">' + (recs.length ? recs.map(function(r){
+          return '<div class="row"' + (r.fecha < h ? ' style="border-left:3px solid var(--red);padding-left:10px"' : '') + '><div class="grow"><b>' + esc(r.texto) + '</b><small>' + (r.fecha === h ? 'Hoy' : r.fecha < h ? 'Atrasado · ' + K.short(r.fecha) : K.cap(K.nice(r.fecha))) +
+            (r.repetir === 'semana' ? ' · todas las semanas' : r.repetir === 'mes' ? ' · todos los meses' : '') + (r.barbero_id ? ' · para ' + esc(nombreCorto(barbero(r.barbero_id))) : '') + '</small></div>' +
+            '<button class="btn btn-ghost btn-xs" data-a="rc-hecho" data-id="' + r.id + '">' + ic('check') + 'Hecho</button><button class="ib" data-a="rc-del" data-id="' + r.id + '" aria-label="Borrar">' + ic('trash') + '</button></div>';
+        }).join('') : '<div class="empty-s">No hay recordatorios pendientes.</div>') + '</div>') + '</div>';
+
+      // 4 · plantillas
+      var mm = D.config.mensajes || {};
+      html += '<div class="card"><h2>Plantillas de mensajes <button class="btn btn-primary btn-xs" data-a="pl-guardar">Guardar</button></h2><p class="muted" style="font-size:14px;margin-bottom:10px">Los textos que arma el panel para WhatsApp. Se pueden usar: ' + VARS_AYUDA + '.</p>' +
+        Object.keys(PLANT).map(function(k){ return '<details class="pl"' + (mm[k] ? ' open' : '') + '><summary>' + PLANT[k][0] + (mm[k] ? ' <span class="chip blue">editada</span>' : '') + '</summary><textarea data-pl="' + k + '" rows="4">' + esc(plantilla(k)) + '</textarea><button type="button" class="linkbtn" data-a="pl-rest" data-k="' + k + '">Volver al texto original</button></details>'; }).join('') + '</div>';
+
+      // 5 · Telegram
+      html += '<div class="card"><h2>Telegram <button class="btn btn-primary btn-xs" data-a="tg-conectar">' + ic('plus') + 'Conectar un Telegram</button></h2>' +
+        '<p class="muted" style="font-size:14px;margin-bottom:8px">Aviso al instante con cada turno nuevo de la web (con botón para confirmarle por WhatsApp) y, cada mañana a las 8, el resumen del día: turnos, cumpleaños, poco stock y recordatorios. Cada barbero puede conectar su Telegram y recibir solo lo suyo.</p><div class="rows">' +
+        (tchats.length ? tchats.map(function(c){
+          return '<div class="row"><div class="grow"><b>' + esc(c.nombre || 'Telegram') + '</b><small>Conectado el ' + K.short(String(c.creado).slice(0, 10)) + '</small></div>' +
+            '<select class="dinput" data-tgb="' + c.chat_id + '" aria-label="Qué turnos recibe">' + opts([['', 'Recibe todo']].concat(D.barberos.map(function(b){ return [b.id, 'Solo lo de ' + b.nombre.split(' ')[0]]; })), c.barbero_id || '') + '</select>' +
+            '<button class="ib" data-a="tg-borrar" data-id="' + c.chat_id + '" aria-label="Desconectar">' + ic('trash') + '</button></div>';
+        }).join('') : '<div class="empty-s">Todavía no hay ningún Telegram conectado.</div>') + '</div>' +
+        (tchats.length ? '<div class="field" style="margin-top:14px"><label for="tg-texto">Mandar un mensaje al equipo</label><textarea id="tg-texto" rows="2" maxlength="1500" placeholder="Ej: mañana abrimos 9:30. Llegan los productos nuevos."></textarea></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-a="tg-equipo">Enviar por Telegram</button><button class="btn btn-ghost btn-sm" data-a="tg-prueba">Mensaje de prueba</button></div>' : '') + '</div>';
+    }
+    main.innerHTML = html;
+    var porId = {}; turnos.forEach(function(t){ porId[t.id] = t; });
+    var porCli = {}; clientes.forEach(function(c){ porCli[c.id] = c; });
+    var val = function(n){ var el = main.querySelector('[name=' + n + ']'); return el ? el.value : ''; };
+    main.onchange = async function(e){
+      if (e.target.id === 'ms-dias') { MS.dias = +e.target.value; refrescar(); return; }
+      var c = e.target.dataset.tgb; if (c == null) return;
+      try { await q(sb.from('telegram_chats').update({ barbero_id: e.target.value || null }).eq('chat_id', c)); toast('Guardado'); } catch(x){ fallo(x); }
+    };
+    main.oninput = function(e){ if (e.target.id === 'ms-texto') MS.texto[MS.aud] = e.target.value; };
+    main.onclick = async function(e){
+      var rec = e.target.closest('[data-rec]');
+      if (rec) {
+        var t = porId[rec.dataset.rec], ahora = new Date().toISOString();
+        setTimeout(function(){ rec.className = 'btn btn-ghost btn-xs'; rec.innerHTML = ic('check') + 'Reenviar'; rec.closest('.row').classList.add('sent'); }, 300);
+        try { await q(sb.from('turnos').update({ recordado: ahora }).eq('id', t.id)); t.recordado = ahora; }
+        catch(x){ locales[t.id] = ahora; try { localStorage.setItem('kairo:recordados', JSON.stringify(locales)); } catch(z){} }
+        return;
+      }
+      var cp = e.target.closest('[data-camp]');
+      if (cp) {
+        var cl = porCli[cp.dataset.camp], txt = $('ms-texto').value;
+        cp.href = waCliente(cl.telefono, llenar(txt, varsCliente(cl)));
+        var o = enviadosCamp(); o[cl.id] = Date.now(); guardarCamp(o);
+        setTimeout(function(){ cp.className = 'btn btn-ghost btn-xs'; cp.innerHTML = ic('check') + 'Reenviar'; cp.closest('.row').classList.add('sent'); }, 300);
+        return;
+      }
+      var b = e.target.closest('[data-a]'); if (!b) return;
+      var a = b.dataset.a;
+      try {
+        if (a === 'ms-dia') { MS.dia = +b.dataset.n; refrescar(); }
+        else if (a === 'ms-aud') { MS.aud = b.dataset.v; refrescar(); }
+        else if (a === 'ms-reset') { if (confirm('¿Empezar de nuevo? Se desmarcan los enviados de esta campaña.')) { guardarCamp({}); refrescar(); } }
+        else if (a === 'ms-tpl') { var k = AUDS.filter(function(x){ return x[0] === MS.aud; })[0][2]; await guardarPlantillas(Object.assign({}, D.config.mensajes || {}, (function(){ var o = {}; o[k] = $('ms-texto').value.trim(); return o; })())); toast('Plantilla guardada'); }
+        else if (a === 'pl-rest') { main.querySelector('[data-pl="' + b.dataset.k + '"]').value = PLANT[b.dataset.k][1]; }
+        else if (a === 'pl-guardar') {
+          var m = {}; main.querySelectorAll('[data-pl]').forEach(function(x){ var v = x.value.trim(); if (v && v !== PLANT[x.dataset.pl][1]) m[x.dataset.pl] = v; });
+          await guardarPlantillas(m); toast('Plantillas guardadas'); refrescar();
+        }
+        else if (a === 'rc-nuevo') {
+          var tx = val('rc-texto').trim(), f = val('rc-fecha');
+          if (!tx) throw new Error('Escribí qué hay que hacer'); if (!f) throw new Error('Elegí el día');
+          b.disabled = true;
+          await q(sb.from('recordatorios').insert({ texto: tx, fecha: f, repetir: val('rc-rep'), barbero_id: val('rc-para') || null }));
+          toast('Recordatorio agregado'); refrescar();
+        }
+        else if (a === 'rc-hecho') { await recHecho(recs.filter(function(r){ return String(r.id) === b.dataset.id; })[0]); toast('Listo'); refrescar(); }
+        else if (a === 'rc-del') { if (!confirm('¿Borrar este recordatorio?')) return; await q(sb.from('recordatorios').delete().eq('id', b.dataset.id)); refrescar(); }
+        else if (a === 'tg-conectar') conectarTelegram();
+        else if (a === 'tg-prueba') { var r = await apiPanel('prueba'); toast(r.enviados ? 'Mensaje enviado a ' + r.enviados + ' Telegram' : 'No se pudo enviar', !r.enviados); }
+        else if (a === 'tg-equipo') { var tt = $('tg-texto').value.trim(); if (!tt) throw new Error('Escribí el mensaje'); b.disabled = true; var r2 = await apiPanel('equipo', { texto: tt }); b.disabled = false; $('tg-texto').value = ''; toast('Enviado a ' + r2.enviados + ' Telegram'); }
+        else if (a === 'tg-borrar') { if (!confirm('¿Desconectar este Telegram? Deja de recibir avisos.')) return; await q(sb.from('telegram_chats').delete().eq('chat_id', b.dataset.id)); toast('Desconectado'); refrescar(); }
+      } catch(x){ b.disabled = false; fallo(x); }
+    };
+  };
+  async function guardarPlantillas(m){ await q(sb.from('config').upsert({ clave: 'mensajes', valor: m })); D.config.mensajes = m; }
+
+  // =====================================================================
   //  DÍAS LIBRES (cada barbero marca los días que no trabaja)
   // =====================================================================
   async function recargarLibres(){ D.libres = await q(sb.from('dias_libres').select('*').gte('fecha', K.addDays(hoy(), -60)).order('fecha')); K.setLibres(D.libres); }
@@ -1271,14 +1443,7 @@
       '<div class="card"><h2>Datos de la barbería</h2>' + fld('WhatsApp de la barbería', 'wa', ng.whatsapp || K.CFG.whatsapp, { type: 'tel', hint: 'Con 549 adelante, ej. 5493329664453.' }) +
       fld('Dirección', 'dir', ng.direccion || K.CFG.direccion) + fld('Ciudad', 'ciu', ng.ciudad || K.CFG.ciudad) + fld('Instagram (sin @)', 'ig', ng.instagram || K.CFG.instagram) +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-a="neg-guardar">Guardar</button><button class="btn btn-ghost btn-sm" data-a="pass">Cambiar mi contraseña</button><button class="btn btn-ghost btn-sm" data-a="salir">Cerrar sesión</button></div></div></div>';
-    html += '<div class="card"><h2>Avisos por Telegram <button class="btn btn-primary btn-xs" data-a="tg-conectar">' + ic('plus') + 'Conectar un Telegram</button></h2>' +
-      '<p class="muted" style="font-size:14px;margin-bottom:8px">Te llega un aviso al instante con cada turno nuevo de la web (con un botón para confirmarle por WhatsApp) y, cada mañana, el resumen del día con los cumpleaños. Es gratis.</p><div class="rows">' +
-      (tchats.length ? tchats.map(function(c){
-        return '<div class="row"><div class="grow"><b>' + esc(c.nombre || 'Telegram') + '</b><small>Conectado el ' + K.short(String(c.creado).slice(0, 10)) + '</small></div>' +
-          '<select class="dinput" data-tgb="' + c.chat_id + '" aria-label="Qué turnos recibe">' + opts([['', 'Recibe todos los turnos']].concat(D.barberos.map(function(b){ return [b.id, 'Solo los de ' + b.nombre.split(' ')[0]]; })), c.barbero_id || '') + '</select>' +
-          '<button class="ib" data-a="tg-borrar" data-id="' + c.chat_id + '" aria-label="Desconectar">' + ic('trash') + '</button></div>';
-      }).join('') : '<div class="empty-s">Todavía no hay ningún Telegram conectado.</div>') + '</div>' +
-      (tchats.length ? '<p style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-a="tg-prueba">Mandar mensaje de prueba</button></p>' : '') + '</div>';
+    html += '<div class="card"><h2>Avisos por Telegram</h2><p class="muted" style="font-size:14px">' + (tchats.length ? tchats.length + ' Telegram conectado' + (tchats.length > 1 ? 's' : '') + '. ' : '') + 'Ahora se maneja desde <a href="#mensajes" style="text-decoration:underline">Mensajes</a>: conectar, elegir qué recibe cada uno, mensajes al equipo y recordatorios.</p></div>';
     main.innerHTML = html;
     bloquesUI($('hor'));
     function leerClub(){
@@ -1424,9 +1589,9 @@
         toast('Fecha guardada'); refrescar();
       } });
   }
-  async function apiPanel(accion){
+  async function apiPanel(accion, extra){
     var s = (await sb.auth.getSession()).data.session;
-    var r = await fetch('/api/telegram', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (s ? s.access_token : '') }, body: JSON.stringify({ accion: accion }) });
+    var r = await fetch('/api/telegram', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (s ? s.access_token : '') }, body: JSON.stringify(Object.assign({ accion: accion }, extra || {})) });
     var j = await r.json().catch(function(){ return {}; });
     if (j.error === 'sin_token') throw new Error('sin_token');
     if (!r.ok || j.error) throw new Error(j.error || 'No se pudo conectar con el servidor');

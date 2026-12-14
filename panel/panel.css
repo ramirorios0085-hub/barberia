@@ -258,3 +258,14 @@
 body:has(.como-bar:not([hidden])) .main{padding-top:68px}
 .card.warn{border-color:rgba(255,184,77,.5);background:rgba(255,184,77,.05)}
 @media (max-width:979px){ .como-bar{top:auto;bottom:16px;left:12px;transform:none;font-size:12.5px;line-height:1.25;gap:8px;padding:6px 6px 6px 14px;max-width:calc(100vw - 150px)} .como-bar button{padding:8px 11px;font-size:12px;white-space:nowrap} body:has(.como-bar:not([hidden])) .main{padding-top:0;padding-bottom:120px} }
+
+/* Mensajes */
+.row.sent{opacity:.55}
+.row.sent b{text-decoration:line-through;text-decoration-color:rgba(255,255,255,.35)}
+.card h2 small{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0;text-transform:none;margin-left:auto}
+details.pl{border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:8px}
+details.pl summary{cursor:pointer;font-weight:700;font-size:15px;display:flex;align-items:center;gap:8px}
+details.pl textarea{width:100%;margin:10px 0 6px;min-height:96px;border-radius:12px;border:1px solid var(--line2);background:var(--bg2);color:var(--ink);padding:10px 12px;font:inherit;font-size:14px;line-height:1.45}
+#ms-texto,#tg-texto{width:100%;border-radius:12px;border:1px solid var(--line2);background:var(--bg2);color:var(--ink);padding:10px 12px;font:inherit;font-size:14px;line-height:1.45}
+.info.recs{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;border-color:rgba(245,184,61,.5);background:rgba(245,184,61,.06)}
+.info.recs span{color:var(--ink)}

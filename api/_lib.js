@@ -91,7 +91,13 @@ async function avisarTurno(id, sitio) {
   const t = await rpc('marcar_avisado', { p_id: id }, true);
   if (!t) return 0;
   const nombre = String(t.nombre || '').split(' ')[0];
-  const conf = `Hola ${nombre}! Te confirmamos tu turno en Kairo Studio Barbería: ${diaTxt(t.fecha)} a las ${hm(t.hora)} h, ${t.servicio} con ${t.barbero}. Av. San Martín 1846, Baradero. Si no podés venir, avisanos por acá así liberamos el horario. ¡Te esperamos!`;
+  let conf = `Hola ${nombre}! Te confirmamos tu turno en Kairo Studio Barbería: ${diaTxt(t.fecha)} a las ${hm(t.hora)} h, ${t.servicio} con ${t.barbero}. Av. San Martín 1846, Baradero. Si no podés venir, avisanos por acá así liberamos el horario. ¡Te esperamos!`;
+  try {
+    const [cm] = await tabla('config?clave=in.(mensajes,negocio)&select=clave,valor').then((l) => [Object.fromEntries((l || []).map((x) => [x.clave, x.valor]))]);
+    const tpl = cm.mensajes && String(cm.mensajes.confirmacion || '').trim(), ng = cm.negocio || {};
+    if (tpl) conf = tpl.replace(/\{(\w+)\}/g, (a, k) => ({ nombre, negocio: ng.nombre || 'Kairo Studio Barbería', dia: diaTxt(t.fecha), cuando: diaTxt(t.fecha), hora: hm(t.hora), servicio: t.servicio, barbero: t.barbero,
+      direccion: [ng.direccion || 'Av. San Martín 1846', ng.ciudad || 'Baradero'].join(', '), reservar: `${sitio}/reservar/` })[k] ?? a);
+  } catch (e) { /* si falla, va el mensaje de siempre */ }
   const texto = `💈 <b>Turno nuevo${t.origen === 'web' ? ' desde la web' : ''}</b>\n` +
     `📅 ${html(diaTxt(t.fecha))} · <b>${hm(t.hora)} h</b>\n✂️ ${html(t.servicio)} con ${html(t.barbero)}\n` +
     `👤 ${html(t.nombre)}${t.telefono ? ' · ' + html(t.telefono) : ''}${t.visitas ? ` · vino ${t.visitas} ${t.visitas == 1 ? 'vez' : 'veces'}` : ' · primera vez'}\n` +
