@@ -26,7 +26,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://hecmwnyfrsrqayzjzpje.supabase.co" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/site.css?v=6">
+<link rel="stylesheet" href="/css/site.css?v=7">
 </head>
 <body>
 <header class="header" id="header">
@@ -122,8 +122,8 @@
     <div class="wrap how-grid">
       <div>
         <div class="kicker reveal">Club Kairo</div>
-        <h2 class="reveal d1" style="margin-bottom:24px">Cada 6 cortes, <span class="out">uno de regalo.</span></h2>
-        <p class="club-lead reveal d2">Reservá con tu DNI y cada corte suma un sello en tu tarjeta. Al completar <b id="club-n">6</b>, el siguiente corre por nuestra cuenta. Y si traés a un amigo, sumás un sello más. Tu tarjeta tiene su propio QR para consultarla cuando quieras.</p>
+        <h2 class="reveal d1" style="margin-bottom:24px" id="club-h">Cada 6 cortes, <span class="out">uno de regalo.</span></h2>
+        <p class="club-lead reveal d2">Reservá con tu DNI y cada corte suma un sello en tu tarjeta. Al completar <b id="club-n">6</b>, <span id="club-premio">el siguiente corre por nuestra cuenta</span>.<span id="club-extra"></span> Y si traés a un amigo, sumás un sello más. Tu tarjeta tiene su propio QR para consultarla cuando quieras.</p>
         <ol class="steps">
           <li class="reveal"><div><b>Reservá con tu DNI</b><span>Así cada visita queda registrada a tu nombre.</span></div></li>
           <li class="reveal d1"><div><b>Sumá sellos</b><span>Cada corte atendido suma uno, automáticamente.</span></div></li>
@@ -203,6 +203,6 @@
 
 <script src="/js/kairo.js?v=8"></script>
 <script src="/js/site.js?v=6"></script>
-<script src="/js/home.js?v=6"></script>
+<script src="/js/home.js?v=7"></script>
 </body>
 </html>

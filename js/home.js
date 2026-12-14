@@ -24,6 +24,14 @@
     links();
     var meta = (K.config.fidelidad && +K.config.fidelidad.cortes) || 6;
     $('club-n').textContent = meta;
+    var fid = K.config.fidelidad || {}, prem = String(fid.premio || '').trim();
+    if (prem && !/^corte gratis$/i.test(prem)) {
+      $('club-premio').textContent = 'te llevás ' + prem.toLowerCase();
+      $('club-h').innerHTML = 'Cada ' + meta + ' cortes, <span class="out">' + K.esc(prem.toLowerCase()) + '.</span>';
+    } else $('club-h').innerHTML = 'Cada ' + meta + ' cortes, <span class="out">uno de regalo.</span>';
+    var hs = (fid.hitos || []).filter(function(h){ return +h.sellos > 0 && +h.sellos < meta && h.premio; }).sort(function(a, b){ return a.sellos - b.sellos; });
+    $('club-extra').textContent = (hs.length ? ' Y en el camino: ' + hs.map(function(h){ return 'a los ' + h.sellos + ', ' + String(h.premio).toLowerCase(); }).join(' · ') + '.' : '') +
+      (+fid.vence_dias ? ' Cada sello dura ' + Math.round(fid.vence_dias / 30) + (Math.round(fid.vence_dias / 30) === 1 ? ' mes' : ' meses') + '.' : '');
     $('cc-stamps').innerHTML = stamps(Math.min(4, meta - 2), meta);
     document.querySelector('.cc-foot span:last-child b').textContent = (meta - Math.min(4, meta - 2)) + ' cortes';
 

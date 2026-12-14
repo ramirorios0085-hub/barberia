@@ -154,7 +154,7 @@
   function guardado(){ try { return JSON.parse(localStorage.getItem('kairo:cliente')) || {}; } catch(e){ return {}; } }
   R.datos = function(){
     var s = svc(), g = guardado(), sena = K.sena(S.fecha, +s.precio), b = S.barbero ? barb(S.barbero) : null;
-    return chips() + '<h1>Tus <span class="out">datos.</span></h1><p class="lead">Con tu DNI sumás sellos en tu tarjeta del Club Kairo: cada ' + (((K.config.fidelidad || {}).cortes) || 6) + ' cortes, uno de regalo.</p>' +
+    return chips() + '<h1>Tus <span class="out">datos.</span></h1><p class="lead">Con tu DNI sumás sellos en tu tarjeta del Club Kairo: cada ' + (((K.config.fidelidad || {}).cortes) || 6) + ' cortes, ' + K.esc(String((K.config.fidelidad || {}).premio || 'uno de regalo').toLowerCase()) + '.</p>' +
       '<form id="f" novalidate>' +
       '<div class="field"><label for="f-dni">DNI</label><input id="f-dni" inputmode="numeric" autocomplete="off" maxlength="11" placeholder="Ej: 38123456" value="' + K.esc(g.dni || '') + '" required></div>' +
       '<div class="field"><label for="f-nom">Nombre y apellido</label><input id="f-nom" autocomplete="name" placeholder="Ej: Tomás García" value="' + K.esc(g.nombre || '') + '" required></div>' +

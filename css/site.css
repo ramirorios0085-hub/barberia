@@ -259,6 +259,8 @@ p{text-wrap:pretty}
 .cc-stamps i{aspect-ratio:1;border-radius:50%;border:1.5px dashed var(--line2);display:grid;place-items:center;font-style:normal;font-family:var(--display);font-stretch:125%;font-weight:800;color:var(--dim);font-size:18px}
 .cc-stamps i.on{background:#fff;border:0;color:#0A0A0A}
 .cc-stamps i.on svg{width:24px;height:24px}
+.cc-stamps i.hit:not(.on){border-color:var(--amber);color:var(--amber)}
+.cc-stamps i.hit:not(.on) svg{width:20px;height:20px}
 .cc-stamps i.gift{border:1.5px solid var(--green);color:var(--green);display:flex;flex-direction:column;gap:2px;font-size:10px}
 .cc-stamps i.gift svg{width:20px;height:20px}
 .cc-stamps i.gift small{font-family:var(--sans);font-stretch:100%;font-size:9.5px;letter-spacing:.1em;text-transform:uppercase}

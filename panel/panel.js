@@ -26,6 +26,21 @@
   function barbero(id){ return D.barberos.filter(function(b){ return b.id === id; })[0]; }
   function servicio(id){ return D.servicios.filter(function(s){ return s.id === id; })[0]; }
   function meta(){ return (D.config.fidelidad && +D.config.fidelidad.cortes) || 6; }
+  // Club Kairo: premio, premios intermedios y vencimiento (Ajustes → Club Kairo)
+  function cfgClub(){ return D.config.fidelidad || {}; }
+  function premio(){ return String(cfgClub().premio || '').trim() || 'Corte gratis'; }
+  function hitos(){ return (cfgClub().hitos || []).filter(function(h){ return h && +h.sellos > 0 && +h.sellos < meta() && String(h.premio || '').trim(); }).sort(function(a, b){ return a.sellos - b.sellos; }); }
+  function venceDias(){ return +cfgClub().vence_dias || 0; }
+  function clubTxt(){ return 'Club Kairo: cada ' + meta() + ' cortes, ' + premio().toLowerCase() + (venceDias() ? ' · los sellos duran ' + venceTxt(venceDias()) : '') + '.'; }
+  function venceTxt(d){ var m = Math.round(d / 30); return m >= 1 ? (m === 1 ? '1 mes' : m + ' meses') : d + ' días'; }
+  function club(r){ // { s: sellos de la tarjeta actual, d: premios para usar, v: fecha en que vence el sello más viejo }
+    if (!r) return { s: 0, d: 0, v: null };
+    if (r.club_sellos != null) return { s: +r.club_sellos, d: +r.club_disp || 0, v: r.club_vence || null };
+    var m = meta(), val = +r.validos || 0; return { s: val % m, d: Math.max(0, Math.floor(val / m) - (+r.gratis_usados || 0)), v: null };
+  }
+  function premiosTxt(d){ return d > 1 ? d + ' premios (' + premio().toLowerCase() + ')' : 'su premio: ' + premio().toLowerCase(); }
+  function hitoEn(n){ return hitos().filter(function(h){ return +h.sellos === n; })[0] || null; }
+  function proxHito(n){ return hitos().filter(function(h){ return +h.sellos > n; })[0] || null; }
   function minPago(){ return (D.config.turnos && +D.config.turnos.minutos_pago) || 20; }
   function mesDe(ds){ return ds.slice(0, 7); }
   function finMes(ym){ var p = ym.split('-'); return K.iso(new Date(+p[0], +p[1], 0)); }
@@ -140,13 +155,20 @@
       '📅 ' + K.cap(K.nice(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h\n✂️ ' + (t.servicio_nombre || '') + (barbero(t.barbero_id) ? ' con ' + barbero(t.barbero_id).nombre : '') + '\n' +
       '📍 ' + K.CFG.direccion + ', ' + K.CFG.ciudad + '\n\nSi no podés venir, avisanos por acá así liberamos el horario. ¡Te esperamos!';
   }
+  function msgVence(c){
+    var e = club(c);
+    return 'Hola ' + String(c.nombre || '').split(' ')[0] + '! Te escribimos de ' + K.CFG.nombre + ' 💈 Tenés ' + e.s + ' sello' + (e.s === 1 ? '' : 's') + ' en tu tarjeta del Club Kairo que vence' + (e.s === 1 ? '' : 'n') + ' el ' + K.short(e.v) +
+      '. Reservá antes y no lo' + (e.s === 1 ? '' : 's') + ' perdés: te ' + (meta() - e.s === 1 ? 'falta 1' : 'faltan ' + (meta() - e.s)) + ' para ' + premio().toLowerCase() + '.\nReservá acá: ' + location.origin + '/reservar/';
+  }
   function msgRecordatorio(t){
     return 'Hola ' + String(t.nombre || '').split(' ')[0] + '! Te recordamos tu turno de ' + (K.dayLabel(t.fecha) === 'hoy' ? 'hoy' : K.dayLabel(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h en ' + K.CFG.nombre + ' (' + K.CFG.direccion + '). ¿Venís? 💈';
   }
   function msgTarjeta(c, r){
-    var m = meta(), sellos = r.validos % m, gr = Math.max(0, Math.floor(r.validos / m) - r.gratis_usados);
+    var m = meta(), e = club(r), ph = proxHito(e.s);
     return 'Hola ' + String(c.nombre || '').split(' ')[0] + '! Esta es tu tarjeta del Club Kairo de ' + K.CFG.nombre + ' 💈\n' +
-      (gr ? '🎁 ¡Tenés ' + (gr > 1 ? gr + ' cortes gratis' : 'un corte gratis') + ' para usar!' : 'Llevás ' + sellos + ' de ' + m + ' cortes: te faltan ' + (m - sellos) + ' para tu corte gratis.') +
+      (e.d ? '🎁 ¡Tenés ' + (e.d > 1 ? e.d + ' premios' : 'tu premio') + ' para usar: ' + premio().toLowerCase() + '!' : 'Llevás ' + e.s + ' de ' + m + ' sellos: te ' + (m - e.s === 1 ? 'falta 1' : 'faltan ' + (m - e.s)) + ' para ' + premio().toLowerCase() + '.') +
+      (!e.d && ph ? '\nA los ' + ph.sellos + ' sellos te llevás ' + ph.premio.toLowerCase() + '.' : '') +
+      (e.v && e.s ? '\nTus sellos vencen el ' + K.short(e.v) + ': vení antes y no los perdés.' : '') +
       '\nConsultala cuando quieras acá: ' + linkTarjeta(c);
   }
   async function resumenCliente(id){
@@ -450,7 +472,7 @@
     if (b && AG.barbero === 'todos') tags += '<span class="chip">' + esc(b.nombre.split(' ')[0]) + '</span>';
     if (t.origen === 'web') tags += '<span class="chip">Web</span>';
     if (t.requiere_pago) tags += '<span class="chip ' + (t.pago_estado === 'aprobado' ? 'ok' : 'blue') + '">Seña ' + money(t.sena) + (t.pago_estado === 'aprobado' ? ' pagada' : '') + '</span>';
-    if (t.gratis) tags += '<span class="chip solid">Corte gratis</span>';
+    if (t.gratis) tags += '<span class="chip solid">Premio Club Kairo</span>';
     if (t.estado === 'atendido' && !t.gratis) tags += '<span class="chip">' + money(t.cobrado || 0) + ' ' + esc(medioTxt(t.medio_pago)) + '</span>';
     var acts = '';
     if (ROL.admin && (['reservado', 'confirmado'].indexOf(t.estado) > -1 || (t.estado === 'pendiente_pago' && t.pago_estado === 'aprobado'))) acts += '<button class="btn btn-primary btn-xs" data-a="cobrar" data-id="' + t.id + '">' + ic('cash') + 'Cobrar</button>';
@@ -476,15 +498,15 @@
 
   async function cobrar(t){
     var r = t.cliente_id ? await resumenCliente(t.cliente_id) : null;
-    var disp = r ? Math.max(0, Math.floor(r.validos / meta()) - r.gratis_usados) : 0;
+    var ec = club(r), disp = r ? ec.d : 0;
     var resta = function(medio){ return Math.max(0, precioPor(t, medio) - senaPagada(t)); }, refDe = null;
     var cli = t.cliente_id ? await q(sb.from('clientes').select('fecha_nacimiento').eq('id', t.cliente_id).maybeSingle()) : null;
     var esCumple = cli && cumpleMes(cli.fecha_nacimiento);
     modal({ title: 'Cobrar a ' + esc(String(t.nombre || '').split(' ')[0]), ok: 'Cobrar', body:
       '<div class="info"><b>' + esc(t.servicio_nombre) + '</b> · ' + money(t.precio) + (descEfectivo(t) ? ' · en efectivo ' + money(precioPor(t, 'efectivo')) : '') + (senaPagada(t) ? ' · seña pagada ' + money(senaPagada(t)) : '') + '</div>' +
       (esCumple ? '<div class="info green">🎂 <b>Cumple el ' + cumpleTxt(cli.fecha_nacimiento) + '.</b>' + (regalo() ? ' Regalo de cumpleaños: ' + esc(regalo()) + '.' : '') + chk('Es su regalo de cumpleaños (no se cobra)', 'cumple', false) + '</div>' : '') +
-      (disp ? '<div class="info green">🎁 <b>Tiene ' + (disp > 1 ? disp + ' cortes gratis' : 'un corte gratis') + '</b> en el Club Kairo.' + chk('Usar el corte gratis ahora', 'gratis', false) + '</div>' : '') +
-      (r ? '<p class="muted" style="font-size:14px;margin-bottom:12px">Club Kairo: ' + (r.validos % meta()) + ' de ' + meta() + ' sellos · ' + r.visitas + ' visita' + (r.visitas == 1 ? '' : 's') + ' antes de hoy</p>' : '') +
+      (disp ? '<div class="info green">🎁 <b>Tiene ' + premiosTxt(disp) + '</b> del Club Kairo.' + chk('Usar el premio ahora (' + esc(premio().toLowerCase()) + ')', 'gratis', false) + '<span class="hint">Si el premio no cubre todo el servicio, ajustá el monto.</span></div>' : '') +
+      (r ? '<p class="muted" style="font-size:14px;margin-bottom:12px">Club Kairo: ' + ec.s + ' de ' + meta() + ' sellos' + (ec.v && ec.s ? ' (vencen el ' + K.short(ec.v) + ')' : '') + ' · ' + r.visitas + ' visita' + (r.visitas == 1 ? '' : 's') + ' antes de hoy</p>' : '') +
       (r && !r.visitas ? buscadorHtml('¿Quién lo recomendó? <small>(opcional)</small>', 'Es su primera visita: si lo trajo otro cliente, le sumás un sello.') : '') +
       '<div class="fgrid">' + fld('Monto a cobrar', 'monto', resta('efectivo'), { type: 'number', attrs: ' min="0" step="100" inputmode="numeric"' }) +
       fld('Medio de pago', 'medio', '', { select: opts(MEDIOS, 'efectivo') }) + '</div>',
@@ -502,7 +524,7 @@
         await q(sb.from('turnos').update(up).eq('id', t.id));
         if (monto > 0) await q(sb.from('caja').insert({ fecha: hoy(), tipo: 'ingreso', concepto: (t.servicio_nombre || 'Servicio') + ' · ' + (t.nombre || ''), monto: monto, medio: medio, turno_id: t.id, barbero_id: t.barbero_id }));
         if (ref) await q(sb.from('sellos').insert({ cliente_id: ref.id, motivo: 'referido', referido_id: t.cliente_id, nota: 'Trajo a ' + (t.nombre || '') }));
-        toast((cumple ? 'Regalo de cumpleaños registrado' : gratis ? 'Corte gratis registrado' : 'Cobrado ' + money(monto)) + (ref ? ' · sello para ' + ref.nombre.split(' ')[0] : ''));
+        toast((cumple ? 'Regalo de cumpleaños registrado' : gratis ? 'Premio del Club registrado' : 'Cobrado ' + money(monto)) + (ref ? ' · sello para ' + ref.nombre.split(' ')[0] : ''));
         refrescar();
         if (t.cliente_id && t.telefono) postCobro(t);
       } });
@@ -510,8 +532,11 @@
   async function postCobro(t){
     try {
       var c = await q(sb.from('clientes').select('*').eq('id', t.cliente_id).single()), r = await resumenCliente(c.id);
-      var m = meta(), s = r.validos % m, gr = Math.max(0, Math.floor(r.validos / m) - r.gratis_usados);
-      modal({ title: 'Listo ✔', ok: false, body: '<p style="margin-bottom:16px">' + esc(c.nombre) + ' lleva <b>' + s + ' de ' + m + '</b> sellos' + (gr ? ' y tiene <b>un corte gratis</b> para la próxima' : '') + '. ¿Le mandás su tarjeta?</p>' +
+      var m = meta(), e = club(r), sv = servicio(t.servicio_id), suma = !t.gratis && (!sv || sv.cuenta_fidelidad !== false), h = suma && hitoEn(e.s);
+      modal({ title: h || (e.d && e.s === 0 && suma) ? '¡Ganó un premio! 🎉' : 'Listo ✔', ok: false, body:
+        (h ? '<div class="info green">🎁 Llegó a <b>' + e.s + ' sellos</b>: se lleva <b>' + esc(h.premio) + '</b>.</div>' : '') +
+        (e.d && e.s === 0 && suma ? '<div class="info green">🎁 ¡Completó la tarjeta! Ganó <b>' + esc(premio()) + '</b> para la próxima.</div>' : '') +
+        '<p style="margin-bottom:16px">' + esc(c.nombre) + ' lleva <b>' + e.s + ' de ' + m + '</b> sellos' + (e.d ? ' y tiene <b>' + premiosTxt(e.d) + '</b>' : '') + '. ¿Le mandás su tarjeta?</p>' +
         '<div style="display:grid;gap:10px"><a class="btn btn-wa" target="_blank" rel="noopener" href="' + waCliente(c.telefono || t.telefono, msgTarjeta(c, r)) + '">' + ic('wa') + 'Mandar tarjeta por WhatsApp</a><button type="button" class="btn btn-ghost" data-close>Ahora no</button></div>' });
     } catch(e){ fallo(e); }
   }
@@ -606,7 +631,7 @@
             var c = ROL.admin ? await q(sb.from('clientes').select('*').eq('dni', dni).maybeSingle()) : await q(sb.rpc('cliente_dni', { p_dni: dni }));
             if (c) { cliente = c; F('nombre').value = c.nombre; if (c.telefono) F('tel').value = c.telefono;
               var r = ROL.admin ? await resumenCliente(c.id) : c;
-              md.$('#tr-cli').innerHTML = '<div class="info green">Cliente conocido: <b>' + r.visitas + ' visita' + (r.visitas == 1 ? '' : 's') + '</b> · ' + (r.validos % meta()) + ' de ' + meta() + ' sellos</div>'; }
+              md.$('#tr-cli').innerHTML = '<div class="info green">Cliente conocido: <b>' + r.visitas + ' visita' + (r.visitas == 1 ? '' : 's') + '</b> · ' + club(r).s + ' de ' + meta() + ' sellos' + (club(r).d ? ' · 🎁 tiene premio' : '') + '</div>'; }
           } catch(e){ fallo(e); }
         });
         horas().catch(fallo);
@@ -719,7 +744,8 @@
     var lista = vb ? (await q(sb.rpc('mis_clientes', { p_barbero: vb })) || []).sort(function(a, b){ return a.nombre.localeCompare(b.nombre); })
       : await todo(function(){ return sb.from('clientes_resumen').select('*').order('nombre'); });
     var m = meta(), mes = mesDe(hoy()), lim45 = K.addDays(hoy(), -45);
-    lista.forEach(function(c){ c.disp = Math.max(0, Math.floor(c.validos / m) - c.gratis_usados); });
+    var lim15 = K.addDays(hoy(), 15);
+    lista.forEach(function(c){ var e = club(c); c.disp = e.d; c.cs = e.s; c.vence = e.v && e.s && e.v <= lim15 ? e.v : null; });
     var vuelven = lista.filter(function(c){ return c.visitas >= 2; }).length, conVisita = lista.filter(function(c){ return c.visitas >= 1; }).length;
     var nuevos = lista.filter(function(c){ return c.primera && mesDe(c.primera) === mes; }).length, conGratis = lista.filter(function(c){ return c.disp > 0; }).length;
     function cumples(){
@@ -731,13 +757,13 @@
           (c.telefono ? '<a class="btn btn-wa btn-xs" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgCumple(c)) + '">' + ic('wa') + 'Saludar</a>' : '') + '</div>';
       }).join('') + '</div></div>';
     }
-    var html = '<div class="vh"><div><h1>' + (vb ? (ROL.como ? 'Clientes de ' + esc(nombreCorto(barbero(vb))) : 'Mis clientes') : 'Clientes') + '</h1><p class="sub">' + (vb ? 'Los que reservaron o se atendieron con ' + (ROL.como ? esc(nombreCorto(barbero(vb))) : 'vos') + '. ' : '') + 'Club Kairo: cada ' + m + ' cortes, uno gratis.</p></div>' + (ROL.admin && !vb ? '<div class="acts"><button class="btn btn-primary btn-sm" data-a="nuevo">' + ic('plus') + 'Cliente</button></div>' : '') + '</div>' +
+    var html = '<div class="vh"><div><h1>' + (vb ? (ROL.como ? 'Clientes de ' + esc(nombreCorto(barbero(vb))) : 'Mis clientes') : 'Clientes') + '</h1><p class="sub">' + (vb ? 'Los que reservaron o se atendieron con ' + (ROL.como ? esc(nombreCorto(barbero(vb))) : 'vos') + '. ' : '') + clubTxt() + '</p></div>' + (ROL.admin && !vb ? '<div class="acts"><button class="btn btn-primary btn-sm" data-a="nuevo">' + ic('plus') + 'Cliente</button></div>' : '') + '</div>' +
       '<div class="kpis"><div class="kpi"><small>Clientes</small><b>' + lista.length + '</b><span>' + conVisita + ' ya vinieron</span></div>' +
       '<div class="kpi good"><small>Vuelven</small><b>' + vuelven + '</b><span>' + (conVisita ? Math.round(vuelven / conVisita * 100) : 0) + '% vino 2 veces o más</span></div>' +
       '<div class="kpi"><small>Nuevos este mes</small><b>' + nuevos + '</b><span>primera visita en ' + K.MONTHS[+mes.slice(5) - 1] + '</span></div>' +
-      '<div class="kpi"><small>Con corte gratis</small><b>' + conGratis + '</b><span>para usar</span></div></div>' +
+      '<div class="kpi"><small>Con premio</small><b>' + conGratis + '</b><span>' + (venceDias() ? lista.filter(function(c){ return c.vence; }).length + ' con sellos por vencer' : 'para usar') + '</span></div></div>' +
       '<div class="bar"><input class="search" id="cl-busca" type="search" placeholder="Buscar por nombre, DNI o teléfono" value="' + esc(CL.busca) + '"><div class="seg">' +
-      [['todos', 'Todos'], ['vuelven', 'Vuelven'], ['gratis', 'Con gratis'], ['cumple', 'Cumplen este mes'], ['perdidos', '+45 días sin venir']].map(function(f){ return '<button data-a="f" data-f="' + f[0] + '" class="' + (CL.filtro === f[0] ? 'on' : '') + '">' + f[1] + '</button>'; }).join('') + '</div></div>' +
+      [['todos', 'Todos'], ['vuelven', 'Vuelven'], ['gratis', 'Con premio'], ['vencen', 'Sellos por vencer'], ['cumple', 'Cumplen este mes'], ['perdidos', '+45 días sin venir']].map(function(f){ return '<button data-a="f" data-f="' + f[0] + '" class="' + (CL.filtro === f[0] ? 'on' : '') + '">' + f[1] + '</button>'; }).join('') + '</div></div>' +
       cumples() + '<div class="card"><div class="rows" id="cl-rows"></div></div><div id="cl-sel"></div>';
     main.innerHTML = html;
     function filtrados(){
@@ -745,6 +771,7 @@
       return lista.filter(function(c){
         if (CL.filtro === 'vuelven' && c.visitas < 2) return false;
         if (CL.filtro === 'gratis' && !c.disp) return false;
+        if (CL.filtro === 'vencen' && !c.vence) return false;
         if (CL.filtro === 'perdidos' && !(c.ultima && c.ultima < lim45)) return false;
         if (CL.filtro === 'cumple' && !cumpleMes(c.fecha_nacimiento)) return false;
         if (!b) return true;
@@ -755,12 +782,13 @@
       var f = filtrados(), vis = f.slice(0, 300);
       $('cl-rows').innerHTML = (vis.length ? '<div class="row" style="padding-top:0"><label class="tog" style="font-size:13px;color:var(--muted)"><input type="checkbox" class="chk" id="cl-all"' + (vis.length && vis.every(function(c){ return CL.sel[c.id]; }) ? ' checked' : '') + '>Seleccionar ' + (f.length > 300 ? 'los primeros 300' : 'todos (' + f.length + ')') + '</label></div>' : '') +
         (vis.length ? vis.map(function(c){
-          var s = c.validos % m, pr = ''; for (var i = 0; i < m; i++) pr += '<i class="' + (i < s ? 'on' : '') + '"></i>';
+          var s = c.cs, pr = ''; for (var i = 0; i < m; i++) pr += '<i class="' + (i < s ? 'on' : '') + '"></i>';
           return '<div class="row"><input type="checkbox" class="chk" data-sel="' + c.id + '"' + (CL.sel[c.id] ? ' checked' : '') + ' aria-label="Seleccionar ' + esc(c.nombre) + '">' +
             '<div class="grow"><b>' + esc(c.nombre) + '</b><small>DNI ' + esc(c.dni) + (c.telefono ? ' · ' + esc(c.telefono) : '') + '</small>' +
             '<small>' + (c.visitas ? c.visitas + ' visita' + (c.visitas == 1 ? '' : 's') + ' · última ' + K.short(c.ultima) : 'Todavía sin visitas') + (c.ausencias ? ' · faltó ' + c.ausencias : '') + (c.referidos ? ' · trajo ' + c.referidos + (c.referidos == 1 ? ' amigo' : ' amigos') : '') + (c.fecha_nacimiento ? ' · 🎂 ' + cumpleTxt(c.fecha_nacimiento) : '') + '</small>' +
-            (c.disp ? '<span class="chip solid" style="margin-top:5px">🎁 ' + (c.disp > 1 ? c.disp + ' cortes gratis' : 'Corte gratis') + '</span>' : '<div class="prog" title="' + s + ' de ' + m + ' sellos">' + pr + '</div>') + '</div>' +
-            '<div class="acts">' + (c.telefono ? '<a class="btn btn-wa btn-xs" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgTarjeta(c, c)) + '">' + ic('wa') + 'Tarjeta</a>' : '') +
+            (c.disp ? '<span class="chip solid" style="margin-top:5px">🎁 ' + (c.disp > 1 ? c.disp + ' premios' : esc(premio())) + '</span>' : '<div class="prog" title="' + s + ' de ' + m + ' sellos">' + pr + '</div>') +
+            (c.vence ? '<span class="chip bad" style="margin-top:5px">Sellos vencen el ' + K.short(c.vence) + '</span>' : '') + '</div>' +
+            '<div class="acts">' + (c.telefono ? (c.vence ? '<a class="btn btn-wa btn-xs" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgVence(c)) + '">' + ic('wa') + 'Avisar</a>' : '<a class="btn btn-wa btn-xs" target="_blank" rel="noopener" href="' + waCliente(c.telefono, msgTarjeta(c, c)) + '">' + ic('wa') + 'Tarjeta</a>') : '') +
             '<button class="btn btn-ghost btn-xs" data-a="ficha" data-id="' + c.id + '">Ficha</button></div></div>';
         }).join('') : '<div class="empty-s">' + (lista.length ? 'Ningún cliente coincide.' : 'Todavía no hay clientes. Se cargan solos cuando reservan por la web.') + '</div>');
       var n = Object.keys(CL.sel).length;
@@ -788,7 +816,7 @@
   function imprimirQR(clientes){
     if (!clientes.length) return;
     $('print').innerHTML = clientes.map(function(c){
-      return '<div class="qr-card"><img src="/img/logo-white.png" alt=""><b>' + esc(c.nombre) + '</b>' + qrSvg(linkTarjeta(c)) + '<small>Escaneá para ver tu tarjeta del Club Kairo</small><small>Cada ' + meta() + ' cortes, uno gratis</small></div>';
+      return '<div class="qr-card"><img src="/img/logo-white.png" alt=""><b>' + esc(c.nombre) + '</b>' + qrSvg(linkTarjeta(c)) + '<small>Escaneá para ver tu tarjeta del Club Kairo</small><small>Cada ' + meta() + ' cortes: ' + esc(premio().toLowerCase()) + '</small></div>';
     }).join('');
     document.body.classList.add('printing');
     var fin = function(){ document.body.classList.remove('printing'); window.removeEventListener('afterprint', fin); };
@@ -809,7 +837,7 @@
     try {
       var res = await Promise.all([q(sb.from('clientes').select('*').eq('id', id).single()), resumenCliente(id), q(sb.from('turnos').select('*').eq('cliente_id', id).order('fecha', { ascending: false }).order('hora', { ascending: false }).limit(30)),
         q(sb.from('sellos').select('*').eq('cliente_id', id).order('creado', { ascending: false }))]);
-      var c = res[0], r = res[1], ts = res[2], ss = res[3], m = meta(), s = r.validos % m, gr = Math.max(0, Math.floor(r.validos / m) - r.gratis_usados);
+      var c = res[0], r = res[1], ts = res[2], ss = res[3], m = meta(), s = club(r).s, gr = club(r).d;
       var md = modal({ title: esc(c.nombre), wide: true, ok: 'Guardar datos', body:
         '<div class="grid2" style="align-items:start"><div>' +
           '<div class="mini" style="grid-template-columns:repeat(4,minmax(0,1fr))"><div><small>Visitas</small><b>' + r.visitas + '</b></div><div><small>Sellos</small><b>' + s + '/' + m + '</b></div><div><small>Referidos</small><b>' + ss.length + '</b></div><div><small>Gratis</small><b>' + gr + '</b></div></div>' +
@@ -1225,11 +1253,19 @@
           (fe.requiere_pago ? '<span class="chip blue" style="margin-top:5px">Seña ' + (fe.sena_tipo === 'monto' ? money(fe.sena_valor) : (+fe.sena_valor) + '%') + ' por Mercado Pago</span>' : '') + '</div>' +
           '<button class="btn btn-ghost btn-xs" data-a="fe" data-f="' + f + '">Editar</button></div>';
       }).join('') : '<div class="empty-s">No hay fechas especiales cargadas.</div>') + '</div></div>';
+    var VENCE = [[0, 'Nunca'], [30, 'Al mes'], [60, 'A los 2 meses'], [90, 'A los 3 meses'], [120, 'A los 4 meses'], [180, 'A los 6 meses']];
+    html += '<div class="card" id="club"><h2>Club Kairo <button class="btn btn-primary btn-xs" data-a="club-guardar">Guardar</button></h2>' +
+      '<p class="muted" style="font-size:14px;margin-bottom:12px">La tarjeta de sellos de los clientes: suman uno por cada servicio que "suma sello" y uno extra por cada amigo que traen.</p><div class="fgrid">' +
+      fld('Sellos para completar la tarjeta', 'club-n', meta(), { type: 'number', attrs: ' min="2" max="20"' }) +
+      fld('Premio al completarla', 'club-premio', premio(), { attrs: ' maxlength="60" placeholder="Ej: Corte gratis"', hint: 'Ej: Corte gratis, Corte + barba gratis, 50% en el próximo corte.' }) +
+      fld('Los sellos vencen', 'club-vence', '', { select: opts(VENCE, venceDias()), hint: 'Cada sello dura ese tiempo desde la visita. Si no completa la tarjeta a tiempo, los sellos viejos se pierden.' }) + '</div>' +
+      '<div class="field"><label>Premios en el camino <small>(opcional)</small></label><div id="club-hitos" class="blocks">' + hitos().map(hitoHtml).join('') +
+      '<button type="button" class="linkbtn" data-a="h-add" style="align-self:flex-start">+ Agregar un premio en el camino</button></div><span class="hint">Ej: a los 3 sellos, una bebida o un producto de regalo. Le avisa el panel al cobrar y se ve en la tarjeta del cliente.</span></div>' +
+      '<div class="info" id="club-prev" style="margin:4px 0 0"></div></div>';
     html += '<div class="grid2"><div class="card"><h2>Reservas online</h2>' +
       fld('Se puede reservar con hasta (días)', 'dias', tu.dias_adelante || 45, { type: 'number', attrs: ' min="1" max="120"' }) +
       fld('Minutos para pagar la seña', 'minpago', tu.minutos_pago || 20, { type: 'number', attrs: ' min="5" max="120"', hint: 'Si no paga en ese tiempo, el horario se libera.' }) +
       chk('Pedir seña en TODAS las reservas', 'sg', sg.activa) + '<div class="fgrid">' + fld('Seña', 'sgtipo', '', { select: opts([['pct', 'Porcentaje'], ['monto', 'Monto fijo']], sg.tipo || 'pct') }) + fld('Valor', 'sgvalor', sg.valor || 50, { type: 'number', attrs: ' min="0"' }) + '</div>' +
-      fld('Cortes para el corte gratis (Club Kairo)', 'fid', meta(), { type: 'number', attrs: ' min="2" max="20"' }) +
       fld('Regalo de cumpleaños', 'regalo', (D.config.cumpleanos || {}).regalo || '', { attrs: ' placeholder="Ej: un corte gratis, 20% de descuento"', hint: 'Se ve en la reserva, en la tarjeta del cliente y en el saludo. Vacío = solo saludo.' }) +
       '<button class="btn btn-primary btn-sm" data-a="cfg-guardar">Guardar</button></div>' +
       '<div class="card"><h2>Datos de la barbería</h2>' + fld('WhatsApp de la barbería', 'wa', ng.whatsapp || K.CFG.whatsapp, { type: 'tel', hint: 'Con 549 adelante, ej. 5493329664453.' }) +
@@ -1245,6 +1281,20 @@
       (tchats.length ? '<p style="margin-top:10px"><button class="btn btn-ghost btn-sm" data-a="tg-prueba">Mandar mensaje de prueba</button></p>' : '') + '</div>';
     main.innerHTML = html;
     bloquesUI($('hor'));
+    function leerClub(){
+      var val = function(n){ return main.querySelector('[name=' + n + ']').value; };
+      var n = parseInt(val('club-n'), 10), hs = [];
+      $('club-hitos').querySelectorAll('.hito').forEach(function(h){ var s = parseInt(h.querySelector('[data-h=s]').value, 10), p = h.querySelector('[data-h=p]').value.trim(); if (s || p) hs.push({ sellos: s, premio: p }); });
+      return { cortes: n, premio: val('club-premio').trim() || 'Corte gratis', vence_dias: +val('club-vence') || 0, hitos: hs };
+    }
+    function prevClub(){
+      var c = leerClub(), v = VENCE.filter(function(x){ return x[0] === c.vence_dias; })[0];
+      $('club-prev').innerHTML = '<b>Así lo ve el cliente:</b> cada ' + (c.cortes || '?') + ' sellos, ' + esc(c.premio.toLowerCase()) +
+        c.hitos.filter(function(h){ return h.sellos && h.premio; }).sort(function(a, b){ return a.sellos - b.sellos; }).map(function(h){ return ' · a los ' + h.sellos + ', ' + esc(h.premio.toLowerCase()); }).join('') +
+        (c.vence_dias ? ' · los sellos vencen ' + esc(v ? v[1].toLowerCase() : c.vence_dias + ' días') : ' · los sellos no vencen') + '.';
+    }
+    prevClub();
+    $('club').addEventListener('input', prevClub); $('club').addEventListener('change', prevClub);
     main.onchange = async function(e){
       var c = e.target.dataset.tgb; if (c == null) return;
       try { await q(sb.from('telegram_chats').update({ barbero_id: e.target.value || null }).eq('chat_id', c)); toast('Guardado'); } catch(x){ fallo(x); }
@@ -1256,6 +1306,19 @@
       var a = b.dataset.a;
       try {
         if (a === 'svc' || a === 'svc-nuevo') editarServicio(a === 'svc' ? servicio(b.dataset.id) : null);
+        else if (a === 'h-add') { b.insertAdjacentHTML('beforebegin', hitoHtml({ sellos: Math.max(1, Math.floor(meta() / 2)), premio: '' })); prevClub(); }
+        else if (a === 'h-del') { b.closest('.hito').remove(); prevClub(); }
+        else if (a === 'club-guardar') {
+          var cc = leerClub();
+          if (!(cc.cortes >= 2 && cc.cortes <= 20)) throw new Error('La tarjeta tiene que tener entre 2 y 20 sellos');
+          cc.hitos.forEach(function(h){
+            if (!h.premio) throw new Error('Escribí el premio de los ' + h.sellos + ' sellos');
+            if (!(h.sellos >= 1 && h.sellos < cc.cortes)) throw new Error('Los premios en el camino tienen que ser antes de los ' + cc.cortes + ' sellos');
+          });
+          cc.hitos.sort(function(x, y){ return x.sellos - y.sellos; });
+          await q(sb.from('config').upsert({ clave: 'fidelidad', valor: Object.assign({}, cfgClub(), cc) }));
+          toast('Club Kairo guardado'); await cargarBase(); refrescar();
+        }
         else if (a === 'fe' || a === 'fe-nueva') editarFecha(a === 'fe' ? b.dataset.f : null);
         else if (a === 'hor-guardar') {
           var rows = [], pasos = {};
@@ -1270,12 +1333,10 @@
           toast('Horario guardado'); refrescar();
         }
         else if (a === 'cfg-guardar') {
-          var fid = parseInt(val('fid'), 10), dias = parseInt(val('dias'), 10), mp = parseInt(val('minpago'), 10);
-          if (!(fid >= 2)) throw new Error('Revisá la cantidad de cortes del Club Kairo');
+          var dias = parseInt(val('dias'), 10), mp = parseInt(val('minpago'), 10);
           await q(sb.from('config').upsert([
             { clave: 'turnos', valor: Object.assign({}, cfgTurnos(), { dias_adelante: Math.min(120, Math.max(1, dias || 45)), minutos_pago: Math.min(120, Math.max(5, mp || 20)) }) },
             { clave: 'sena_general', valor: { activa: val('sg'), tipo: val('sgtipo'), valor: num(val('sgvalor')) } },
-            { clave: 'fidelidad', valor: { cortes: fid } },
             { clave: 'cumpleanos', valor: { activo: !!val('regalo').trim(), regalo: val('regalo').trim() } }]));
           toast('Guardado'); refrescar();
         }
@@ -1292,6 +1353,7 @@
       } catch(x){ b.disabled = false; fallo(x); }
     };
   };
+  function hitoHtml(h){ return '<div class="blk hito">A los <input type="number" data-h="s" min="1" max="19" value="' + (+h.sellos || '') + '" aria-label="Sellos" style="width:74px"> sellos: <input type="text" data-h="p" value="' + esc(h.premio || '') + '" placeholder="Ej: bebida de regalo" aria-label="Premio" maxlength="60" style="flex:1;min-width:160px"><button type="button" class="ib" data-a="h-del" aria-label="Quitar">' + ic('close') + '</button></div>'; }
   function editarServicio(s){
     var d = s || { activo: true, cuenta_fidelidad: true, duracion: 40, precio: 0, orden: D.servicios.length + 1 }, foto = d.foto_url || null;
     modal({ title: s ? 'Editar servicio' : 'Nuevo servicio', body:
