@@ -12,7 +12,8 @@
   var ROL = { admin: false, barbero: null, como: null };
   function vistaBarbero(){ return ROL.como || ROL.barbero; }
   function nombreCorto(b){ return b ? (b.apodo || b.nombre.split(' ')[0]) : ''; }
-  var MEDIOS = [['efectivo', 'Efectivo'], ['transferencia', 'Transferencia'], ['debito', 'Débito'], ['credito', 'Crédito']];
+  var MEDIOS = [['efectivo', 'Efectivo'], ['transferencia', 'Transferencia']];
+  var MEDIOS_VIEJOS = { mercadopago: 'Mercado Pago', debito: 'Débito', credito: 'Crédito' };   // ya no se ofrecen: solo para leer cobros viejos
   var ESTADOS = { reservado: ['Reservado', ''], confirmado: ['Confirmado', 'ok'], pendiente_pago: ['Esperando seña', 'blue'], atendido: ['Atendido', 'ok'], ausente: ['No vino', 'bad'], cancelado: ['Cancelado', 'bad'] };
 
   // ---------- utilidades ----------
@@ -22,7 +23,7 @@
   function hoy(){ return K.now().ds; }
   function tstr(m){ return K.pad(Math.floor(m / 60)) + ':' + K.pad(m % 60); }
   function tmin(s){ var p = String(s || '').split(':'); return p.length < 2 ? NaN : (+p[0]) * 60 + (+p[1]); }
-  function medioTxt(m){ var x = MEDIOS.filter(function(a){ return a[0] === m; })[0]; return x ? x[1] : m === 'mercadopago' ? 'Mercado Pago' : (m || ''); }   // 'mercadopago': solo cobros viejos
+  function medioTxt(m){ var x = MEDIOS.filter(function(a){ return a[0] === m; })[0]; return x ? x[1] : (MEDIOS_VIEJOS[m] || m || ''); }
   function barbero(id){ return D.barberos.filter(function(b){ return b.id === id; })[0]; }
   function servicio(id){ return D.servicios.filter(function(s){ return s.id === id; })[0]; }
   function meta(){ return (D.config.fidelidad && +D.config.fidelidad.cortes) || 6; }
@@ -1560,7 +1561,7 @@
       '<label class="btn btn-ghost btn-sm" style="cursor:pointer">' + ic('camera') + 'Foto de referencia<input type="file" accept="image/*" id="es-file" hidden></label></div>' +
       '<div class="fgrid">' + fld('Nombre', 'nombre', d.nombre, { full: true }) + fld('Descripción', 'descripcion', d.descripcion, { area: true, full: true }) +
       fld('Duración', 'duracion', '', { select: opts([10, 15, 20, 30, 40, 45, 60, 75, 80, 90, 120, 150, 180].map(function(x){ return [x, x + ' min']; }), d.duracion) }) +
-      fld('Precio por transferencia', 'precio', d.precio, { type: 'number', attrs: ' min="0" step="100"', hint: 'También para tarjeta. La seña se calcula sobre este precio.' }) +
+      fld('Precio por transferencia', 'precio', d.precio, { type: 'number', attrs: ' min="0" step="100"', hint: 'La seña se calcula sobre este precio.' }) +
       fld('Precio en efectivo', 'precio_efectivo', d.precio_efectivo == null ? '' : d.precio_efectivo, { type: 'number', attrs: ' min="0" step="100" placeholder="Igual"', hint: 'Dejalo vacío si es el mismo precio.' }) +
       fld('Orden', 'orden', d.orden, { type: 'number', attrs: ' min="0"' }) + '</div>' +
       chk('Suma sello en el Club Kairo', 'fid', d.cuenta_fidelidad) + chk('Se puede reservar (visible en la web)', 'activo', d.activo),
