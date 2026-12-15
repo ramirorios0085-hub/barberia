@@ -12,7 +12,7 @@
   var ROL = { admin: false, barbero: null, como: null };
   function vistaBarbero(){ return ROL.como || ROL.barbero; }
   function nombreCorto(b){ return b ? (b.apodo || b.nombre.split(' ')[0]) : ''; }
-  var MEDIOS = [['efectivo', 'Efectivo'], ['transferencia', 'Transferencia'], ['mercadopago', 'Mercado Pago'], ['debito', 'Débito'], ['credito', 'Crédito']];
+  var MEDIOS = [['efectivo', 'Efectivo'], ['transferencia', 'Transferencia'], ['debito', 'Débito'], ['credito', 'Crédito']];
   var ESTADOS = { reservado: ['Reservado', ''], confirmado: ['Confirmado', 'ok'], pendiente_pago: ['Esperando seña', 'blue'], atendido: ['Atendido', 'ok'], ausente: ['No vino', 'bad'], cancelado: ['Cancelado', 'bad'] };
 
   // ---------- utilidades ----------
@@ -22,7 +22,7 @@
   function hoy(){ return K.now().ds; }
   function tstr(m){ return K.pad(Math.floor(m / 60)) + ':' + K.pad(m % 60); }
   function tmin(s){ var p = String(s || '').split(':'); return p.length < 2 ? NaN : (+p[0]) * 60 + (+p[1]); }
-  function medioTxt(m){ var x = MEDIOS.filter(function(a){ return a[0] === m; })[0]; return x ? x[1] : (m || ''); }
+  function medioTxt(m){ var x = MEDIOS.filter(function(a){ return a[0] === m; })[0]; return x ? x[1] : m === 'mercadopago' ? 'Mercado Pago' : (m || ''); }   // 'mercadopago': solo cobros viejos
   function barbero(id){ return D.barberos.filter(function(b){ return b.id === id; })[0]; }
   function servicio(id){ return D.servicios.filter(function(s){ return s.id === id; })[0]; }
   function meta(){ return (D.config.fidelidad && +D.config.fidelidad.cortes) || 6; }

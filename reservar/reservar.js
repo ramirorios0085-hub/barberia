@@ -167,7 +167,7 @@
         '<div><dt>Día y hora</dt><dd>' + K.cap(K.nice(S.fecha)) + ', ' + K.hm(S.hora) + ' h</dd></div>' +
         (sena ? '<div><dt>Seña ahora</dt><dd>' + K.money(sena) + '</dd></div>' : '') +
         (K.efectivo(s) != null ? '<div class="tot"><dt>' + (sena ? 'Resta en efectivo' : 'En efectivo') + '</dt><dd>' + K.money(K.efectivo(s) - sena) + '</dd></div>' +
-          '<div><dt>' + (sena ? 'Resta por transferencia' : 'Transferencia o tarjeta') + '</dt><dd>' + K.money(s.precio - sena) + '</dd></div>'
+          '<div><dt>' + (sena ? 'Resta por transferencia' : 'Por transferencia') + '</dt><dd>' + K.money(s.precio - sena) + '</dd></div>'
         : (sena ? '<div><dt>En el local</dt><dd>' + K.money(s.precio - sena) + '</dd></div>' : '') + '<div class="tot"><dt>Total</dt><dd>' + K.money(s.precio) + '</dd></div>') + '</dl></div>' +
       (sena ? '<div class="pay-note">' + ic('card') + '<span>Este día se reserva con una <b>seña de ' + K.money(sena) + '</b> por transferencia. Al confirmar te mostramos los datos y tenés ' + plazo() + ' para hacerla; si no, el horario se libera.</span></div>' : '') +
       '<p class="form-err" id="f-err" hidden></p>' +
@@ -281,12 +281,10 @@
   }
   function gdate(ds, m){ return ds.replace(/-/g, '') + 'T' + K.pad(Math.floor(m / 60)) + K.pad(m % 60) + '00'; }
 
-  // Link a un turno: /reservar/?turno=<id> (payment_id: pagos viejos de Mercado Pago)
+  // Link a un turno: /reservar/?turno=<id>
   function verTurno(id){
     view.innerHTML = '<div class="cal-load"><div class="spin"></div>Verificando tu turno…</div>';
-    var pid = qs.get('payment_id') || qs.get('collection_id');
-    var verif = pid && pid !== 'null' ? fetch('/api/verificar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turno: id, pago: pid }) }).catch(function(){}) : Promise.resolve();
-    return verif.then(function(){ return K.rpc('turno_publico', { p_id: id }); }).then(function(t){
+    return K.rpc('turno_publico', { p_id: id }).then(function(t){
       if (!t) throw new Error('No encontramos ese turno.');
       listo(t);
     });
