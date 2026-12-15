@@ -108,7 +108,19 @@ async function avisarTurno(id, sitio) {
   return enviar(await chats(t.barbero_id), texto.trim(), botones);
 }
 
-// Consulta el pago en Mercado Pago (la fuente de verdad) y lo aplica al turno.
+// El cliente avisó que transfirió la seña: Ramiro tiene que mirar su cuenta y marcarla en el panel.
+async function avisarSena(t, sitio) {
+  if (!process.env.TELEGRAM_BOT_TOKEN) return 0;
+  const nombre = String(t.nombre || '').split(' ')[0];
+  const texto = `💸 <b>Seña para verificar: ${plata(t.sena)}</b>\n` +
+    `👤 ${html(t.nombre)}${t.telefono ? ' · ' + html(t.telefono) : ''}\n📅 ${html(diaTxt(t.fecha))} · <b>${hm(t.hora)} h</b>\n✂️ ${html(t.servicio)} con ${html(t.barbero)}\n\n` +
+    'Dice que ya transfirió. Fijate en tu cuenta y, si llegó, tocá <b>Seña recibida</b> en el panel.';
+  const wa = waLink(t.telefono, `Hola ${nombre}! Te escribimos de Kairo Studio Barbería por la seña de tu turno del ${diaTxt(t.fecha)} a las ${hm(t.hora)} h.`);
+  return enviar(await chats(t.barbero_id), texto, [[{ text: '📋 Abrir el panel', url: `${sitio}/panel/` }, ...(wa ? [{ text: '💬 Escribirle', url: wa }] : [])]]);
+}
+
+// Las señas nuevas son por transferencia (api/transferencia). Esto queda para los pagos de Mercado Pago
+// que ya estaban hechos o en curso: consulta el pago y lo aplica al turno.
 async function procesarPago(paymentId, turnoEsperado, sitio) {
   if (!/^\d+$/.test(String(paymentId || ''))) return { ok: false, motivo: 'id de pago inválido' };
   const p = await mp(`/v1/payments/${paymentId}`);
@@ -132,4 +144,4 @@ function body(req) {
   try { return JSON.parse(req.body || '{}'); } catch (e) { return {}; }
 }
 
-module.exports = { rpc, mp, tabla, esAdmin, tg, enviar, chats, avisarTurno, procesarPago, base, body, UUID, hm, html, plata, diaTxt, waLink, hoyAR };
+module.exports = { rpc, mp, tabla, esAdmin, tg, enviar, chats, avisarTurno, avisarSena, procesarPago, base, body, UUID, hm, html, plata, diaTxt, waLink, hoyAR };

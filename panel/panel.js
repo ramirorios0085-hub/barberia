@@ -46,6 +46,11 @@
   function finMes(ym){ var p = ym.split('-'); return K.iso(new Date(+p[0], +p[1], 0)); }
   function mesNombre(ym){ var p = ym.split('-'); return K.cap(K.MONTHS[+p[1] - 1]) + ' ' + p[0]; }
   function sumarMes(ym, n){ var p = ym.split('-'), d = new Date(+p[0], +p[1] - 1 + n, 1); return d.getFullYear() + '-' + K.pad(d.getMonth() + 1); }
+  // Seña por transferencia: el cliente avisa que transfirió (queda "reservado") y Ramiro la marca como recibida
+  function alias(){ return String((D.config.transferencia || {}).alias || '').trim(); }
+  function senaImpaga(t){ return !!t.requiere_pago && t.pago_estado !== 'aprobado' && ['pendiente_pago', 'reservado', 'confirmado'].indexOf(t.estado) > -1; }
+  function senaAvisada(t){ return senaImpaga(t) && t.estado === 'reservado'; }
+  function minutosTxt(m){ return m < 60 ? m + ' min' : m % 60 ? (m / 60).toFixed(1).replace('.', ',') + ' h' : m / 60 + ' h'; }
   function vencido(t){ return t.estado === 'pendiente_pago' && t.pago_estado !== 'aprobado' && (Date.now() - new Date(t.creado).getTime()) > minPago() * 60000; }
   function activo(t){ return t.estado !== 'cancelado' && !vencido(t); }
   function descEfectivo(t){ var s = servicio(t.servicio_id), e = K.efectivo(s); return e != null ? +s.precio - e : 0; }
@@ -282,6 +287,7 @@
       else if (a === 'ocultos') { AG.ocultos = !AG.ocultos; refrescar(); }
       else if (a === 'nuevo') turnoRapido({ fecha: d, hora: +b.dataset.h, barbero: AG.barbero !== 'todos' ? AG.barbero : null });
       else if (a === 'cobrar') cobrar(t);
+      else if (a === 'sena') senaRecibida(t);
       else if (a === 'wa') menuWa(t);
       else if (a === 'mas') masTurno(t);
     };
@@ -341,6 +347,9 @@
       if (!AG.ocultos) html += '<div class="ag" style="margin-top:8px">' + lista.filter(function(t){ return !activo(t); }).map(tarjetaTurno).join('') + '</div>';
     }
     main.innerHTML = html;
+    // hay días con seña y no está el alias: el cliente tiene que pedirlo por WhatsApp
+    if (ROL.admin && !ROL.como && !alias() && ((D.config.sena_general || {}).activa || Object.keys(D.especiales).some(function(f){ return f >= h0 && D.especiales[f].requiere_pago && !D.especiales[f].cerrado; })))
+      main.querySelector('.kpis').insertAdjacentHTML('beforebegin', '<div class="info recs"><span>Hay días que se reservan con seña y <b>falta cargar tu alias</b>. <a href="#ajustes" style="text-decoration:underline">Cargalo en Ajustes → Reservas online</a>.</span></div>');
     if (ROL.admin && !ROL.como && d === h0) {
       q(sb.from('recordatorios').select('*').eq('hecho', false).lte('fecha', h0).order('fecha')).then(function(rs){
         if (!rs.length || vista !== 'agenda' || !$('ag-fecha')) return;
@@ -403,9 +412,10 @@
   }
   function estadoNov(t){
     if (t.estado === 'cancelado') return ['Cancelado', 'bad'];
-    if (vencido(t)) return ['No pagó la seña', 'bad'];
+    if (vencido(t)) return ['No mandó la seña', 'bad'];
+    if (senaAvisada(t)) return ['Verificar seña ' + money(t.sena), 'blue'];
     if (t.requiere_pago && t.pago_estado === 'aprobado') return ['Seña pagada ' + money(t.sena), 'ok'];
-    if (t.estado === 'pendiente_pago') return ['Pagando la seña…', 'blue'];
+    if (t.estado === 'pendiente_pago') return ['Esperando la transferencia', 'blue'];
     return ESTADOS[t.estado] || [t.estado, ''];
   }
   function ding(){
@@ -491,11 +501,12 @@
     var b = barbero(t.barbero_id), tags = '<span class="chip ' + e[1] + '">' + e[0] + '</span>';
     if (b && AG.barbero === 'todos') tags += '<span class="chip">' + esc(b.nombre.split(' ')[0]) + '</span>';
     if (t.origen === 'web') tags += '<span class="chip">Web</span>';
-    if (t.requiere_pago) tags += '<span class="chip ' + (t.pago_estado === 'aprobado' ? 'ok' : 'blue') + '">Seña ' + money(t.sena) + (t.pago_estado === 'aprobado' ? ' pagada' : '') + '</span>';
+    if (t.requiere_pago) tags += '<span class="chip ' + (t.pago_estado === 'aprobado' ? 'ok' : 'blue') + '">Seña ' + money(t.sena) + (t.pago_estado === 'aprobado' ? ' pagada' : senaAvisada(t) ? ' · avisó que transfirió' : ' sin pagar') + '</span>';
     if (t.gratis) tags += '<span class="chip solid">Premio Club Kairo</span>';
     if (t.estado === 'atendido' && !t.gratis) tags += '<span class="chip">' + money(t.cobrado || 0) + ' ' + esc(medioTxt(t.medio_pago)) + '</span>';
     var acts = '';
-    if (ROL.admin && (['reservado', 'confirmado'].indexOf(t.estado) > -1 || (t.estado === 'pendiente_pago' && t.pago_estado === 'aprobado'))) acts += '<button class="btn btn-primary btn-xs" data-a="cobrar" data-id="' + t.id + '">' + ic('cash') + 'Cobrar</button>';
+    if (ROL.admin && senaImpaga(t)) acts += '<button class="btn btn-primary btn-xs" data-a="sena" data-id="' + t.id + '">' + ic('check') + 'Seña recibida</button>';
+    if (ROL.admin && (['reservado', 'confirmado'].indexOf(t.estado) > -1 || (t.estado === 'pendiente_pago' && t.pago_estado === 'aprobado'))) acts += '<button class="btn ' + (senaImpaga(t) ? 'btn-ghost' : 'btn-primary') + ' btn-xs" data-a="cobrar" data-id="' + t.id + '">' + ic('cash') + 'Cobrar</button>';
     if (t.telefono && t.estado !== 'cancelado') acts += '<button class="btn btn-wa btn-xs" data-a="wa" data-id="' + t.id + '">' + ic('wa') + 'WhatsApp</button>';
     acts += '<button class="btn btn-ghost btn-xs" data-a="mas" data-id="' + t.id + '">Más</button>';
     return '<div class="tn st-' + t.estado + '"><div class="h">' + K.hm(t.hora) + '<small>' + t.duracion + ' min</small></div>' +
@@ -503,8 +514,28 @@
       (t.nota ? '<small>“' + esc(t.nota) + '”</small>' : '') + '<div class="tags">' + tags + '</div></div><div class="acts">' + acts + '</div></div>';
   }
 
+  // Ramiro vio la transferencia en su cuenta: confirma el turno y la suma a la caja (una sola vez)
+  function senaRecibida(t){
+    modal({ title: 'Seña de ' + esc(primerNombre(t.nombre)), ok: 'Sí, la recibí', body:
+      '<p style="margin-bottom:12px">¿Ya viste en tu cuenta la transferencia de <b>' + money(t.sena) + '</b>? El turno queda confirmado y la seña se suma a la caja.</p>' +
+      '<div class="info">' + esc(t.nombre || '') + ' · ' + esc(t.servicio_nombre || '') + '<br>' + K.cap(K.nice(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h</div>',
+      onOk: async function(){
+        if (vencido(t)) {
+          var ch = (await q(sb.from('turnos').select('id,hora,duracion,barbero_id,estado,pago_estado,creado,nombre').eq('fecha', t.fecha).eq('barbero_id', t.barbero_id))).filter(activo)
+            .filter(function(x){ return x.id !== t.id && x.hora < t.hora + t.duracion && x.hora + x.duracion > t.hora; });
+          if (ch.length && !confirm('La reserva había vencido y ese horario ahora lo tiene ' + ch[0].nombre + '. ¿Confirmar igual? Van a quedar superpuestos.')) return false;
+        }
+        var r = await q(sb.from('turnos').update({ pago_estado: 'aprobado', estado: 'confirmado' }).eq('id', t.id).neq('pago_estado', 'aprobado').select());
+        if (r && r.length) await q(sb.from('caja').insert({ fecha: hoy(), tipo: 'ingreso', concepto: 'Seña turno ' + (t.nombre || ''), monto: +t.sena || 0, medio: 'transferencia', turno_id: t.id, barbero_id: t.barbero_id }));
+        toast('Seña registrada · turno confirmado'); refrescar();
+        if (t.telefono) modal({ title: 'Turno confirmado ✔', ok: false, body: '<p style="margin-bottom:16px">¿Le avisás a ' + esc(primerNombre(t.nombre)) + ' que la seña llegó?</p><div style="display:grid;gap:10px"><a class="btn btn-wa" target="_blank" rel="noopener" href="' +
+          waCliente(t.telefono, 'Recibimos tu seña de ' + money(t.sena) + ' ✅\n\n' + msgConfirm(t)) + '">' + ic('wa') + 'Confirmarle por WhatsApp</a><button type="button" class="btn btn-ghost" data-close>Ahora no</button></div>' });
+      } });
+  }
+
   function menuWa(t){
-    var links = [['Confirmar el turno', msgConfirm(t)], ['Recordatorio', msgRecordatorio(t)], ['Abrir chat', '']];
+    var links = (senaImpaga(t) ? [['Pedirle la seña', 'Hola ' + primerNombre(t.nombre) + '! Te escribimos de ' + K.CFG.nombre + '. Para confirmar tu turno del ' + K.nice(t.fecha) + ' a las ' + K.hm(t.hora) + ' h falta la seña de ' + money(t.sena) +
+      (alias() ? '. Alias: ' + alias() + ((D.config.transferencia || {}).titular ? ' (' + D.config.transferencia.titular + ')' : '') : '') + '. Cuando la hagas, mandanos el comprobante por acá.']] : []).concat([['Confirmar el turno', msgConfirm(t)], ['Recordatorio', msgRecordatorio(t)], ['Abrir chat', '']]);
     var m = modal({ title: 'WhatsApp a ' + esc(String(t.nombre || '').split(' ')[0]), ok: false, body:
       '<p class="muted" style="margin-bottom:14px">Se abre WhatsApp con el mensaje listo para mandar a ' + esc(t.telefono) + '.</p><div style="display:grid;gap:10px">' +
       links.map(function(l){ return '<a class="btn btn-ghost" target="_blank" rel="noopener" href="' + waCliente(t.telefono, l[1]) + '">' + ic('wa') + l[0] + '</a>'; }).join('') +
@@ -564,13 +595,13 @@
   function masTurno(t){
     var b = barbero(t.barbero_id);
     var acciones = [];
-    if (['reservado', 'pendiente_pago'].indexOf(t.estado) > -1 && !vencido(t)) acciones.push(['confirmado', 'Marcar como confirmado', 'btn-ghost']);
+    if (['reservado', 'pendiente_pago'].indexOf(t.estado) > -1 && !vencido(t)) acciones.push(['confirmado', senaImpaga(t) ? 'Confirmar sin seña' : 'Marcar como confirmado', 'btn-ghost']);
     if (['reservado', 'confirmado', 'pendiente_pago'].indexOf(t.estado) > -1) { acciones.push(['ausente', 'No vino', 'btn-ghost']); acciones.push(['cancelado', 'Cancelar turno', 'btn-red']); }
     if (t.estado === 'atendido' && ROL.admin) acciones.push(['deshacer', 'Deshacer cobro', 'btn-ghost']);
     if (['ausente', 'cancelado'].indexOf(t.estado) > -1 || vencido(t)) acciones.push(['confirmado', 'Volver a activar', 'btn-ghost']);
     var m = modal({ title: esc(t.nombre || 'Turno'), ok: 'Guardar cambios', wide: false, body:
       '<div class="info">' + esc(t.servicio_nombre) + ' · ' + money(t.precio) + '<br>' + (t.telefono ? 'WhatsApp ' + esc(t.telefono) + ' · ' : '') + 'Reservó ' + (t.origen === 'web' ? 'por la web' : 'en el panel') +
-        (t.requiere_pago ? '<br>Seña ' + money(t.sena) + ': ' + (t.pago_estado === 'aprobado' ? 'pagada por Mercado Pago' + (t.mp_payment_id ? ' (pago ' + esc(t.mp_payment_id) + ')' : '') : t.pago_estado) : '') + '</div>' +
+        (t.requiere_pago ? '<br>Seña ' + money(t.sena) + ': ' + (t.pago_estado === 'aprobado' ? (t.mp_payment_id ? 'pagada por Mercado Pago (pago ' + esc(t.mp_payment_id) + ')' : 'pagada por transferencia') : senaAvisada(t) ? 'avisó que transfirió, falta verificarla' : 'sin pagar') : '') + '</div>' +
       '<div class="fgrid">' + fld('Día', 'fecha', t.fecha, { type: 'date' }) + fld('Hora', 'hora', tstr(t.hora), { type: 'time', attrs: ' step="300"' }) +
       fld('Barbero', 'barbero', '', { select: opts(D.barberos.filter(function(x){ return ROL.admin || x.id === t.barbero_id; }).map(function(x){ return [x.id, x.nombre]; }), t.barbero_id), hidden: !ROL.admin }) +
       fld('Servicio', 'servicio', '', { select: opts(D.servicios.map(function(x){ return [x.id, x.nombre + ' · ' + x.duracion + ' min']; }), t.servicio_id) }) +
@@ -1418,11 +1449,11 @@
       var bl = D.horarios.filter(function(h){ return h.dia === d[0]; }).map(function(h){ return [h.desde, h.hasta]; });
       return '<div class="daysched" data-dia="' + d[0] + '"><div class="dh"><b>' + d[1] + '</b><label class="paso">Turnos cada <select class="dinput" data-paso aria-label="Turnos del ' + d[1].toLowerCase() + ' cada">' + opts(PASOS, pasoDia(d[0])) + '</select></label></div><div class="blocks">' + bl.map(blkHtml).join('') + '<button type="button" class="linkbtn" data-blk="add" style="align-self:flex-start">+ Agregar franja' + (bl.length ? '' : ' (hoy cerrado)') + '</button></div></div>';
     }).join('') + '</div></div>';
-    html += '<div class="card"><h2>Fechas especiales <button class="btn btn-primary btn-xs" data-a="fe-nueva">' + ic('plus') + 'Fecha</button></h2><p class="muted" style="font-size:14px;margin-bottom:8px">Feriados, fiestas, días con otro horario o que se reservan con seña por Mercado Pago.</p><div class="rows">' +
+    html += '<div class="card"><h2>Fechas especiales <button class="btn btn-primary btn-xs" data-a="fe-nueva">' + ic('plus') + 'Fecha</button></h2><p class="muted" style="font-size:14px;margin-bottom:8px">Feriados, fiestas, días con otro horario o que se reservan con seña por transferencia.</p><div class="rows">' +
       (esp.length ? esp.map(function(f){
         var fe = D.especiales[f], b = K.blocks(f);
         return '<div class="row"' + (f < hoy() ? ' style="opacity:.5"' : '') + '><div class="grow"><b>' + K.cap(K.nice(f)) + '</b><small>' + (fe.cerrado ? 'Cerrado' : (fe.bloques && fe.bloques.length ? '' : 'Horario normal: ') + (b.map(function(x){ return K.hm(x[0]) + ' a ' + K.hm(x[1]); }).join(' y ') || 'cerrado') + (b.length ? ' · turnos cada ' + minTxt(K.paso(f)) : '')) + (fe.nota ? ' · ' + esc(fe.nota) : '') + '</small>' +
-          (fe.requiere_pago ? '<span class="chip blue" style="margin-top:5px">Seña ' + (fe.sena_tipo === 'monto' ? money(fe.sena_valor) : (+fe.sena_valor) + '%') + ' por Mercado Pago</span>' : '') + '</div>' +
+          (fe.requiere_pago ? '<span class="chip blue" style="margin-top:5px">Seña ' + (fe.sena_tipo === 'monto' ? money(fe.sena_valor) : (+fe.sena_valor) + '%') + ' por transferencia</span>' : '') + '</div>' +
           '<button class="btn btn-ghost btn-xs" data-a="fe" data-f="' + f + '">Editar</button></div>';
       }).join('') : '<div class="empty-s">No hay fechas especiales cargadas.</div>') + '</div></div>';
     var VENCE = [[0, 'Nunca'], [30, 'Al mes'], [60, 'A los 2 meses'], [90, 'A los 3 meses'], [120, 'A los 4 meses'], [180, 'A los 6 meses']];
@@ -1436,7 +1467,9 @@
       '<div class="info" id="club-prev" style="margin:4px 0 0"></div></div>';
     html += '<div class="grid2"><div class="card"><h2>Reservas online</h2>' +
       fld('Se puede reservar con hasta (días)', 'dias', tu.dias_adelante || 45, { type: 'number', attrs: ' min="1" max="120"' }) +
-      fld('Minutos para pagar la seña', 'minpago', tu.minutos_pago || 20, { type: 'number', attrs: ' min="5" max="120"', hint: 'Si no paga en ese tiempo, el horario se libera.' }) +
+      fld('Alias o CVU para la seña', 'tr-alias', (cfg.transferencia || {}).alias || '', { attrs: ' maxlength="60" autocomplete="off" placeholder="Ej: kairo.barberia"', hint: 'Lo ve el cliente cuando reserva un día con seña. Revisalo bien: ahí te transfieren.' }) +
+      fld('Titular de la cuenta', 'tr-titular', (cfg.transferencia || {}).titular || '', { attrs: ' maxlength="60" autocomplete="off"', hint: 'Para que confirmen a quién le transfieren.' }) +
+      fld('Tiempo para mandar la seña', 'minpago', '', { select: opts([15, 20, 30, 60, 120, 180, 360, 720, 1440].concat(minPago()).filter(function(x, i, l){ return l.indexOf(x) === i; }).sort(function(x, y){ return x - y; }).map(function(x){ return [x, minutosTxt(x)]; }), minPago()), hint: 'Si en ese tiempo no avisa que transfirió, el horario se libera. Si avisa, queda guardado hasta que lo verifiques.' }) +
       chk('Pedir seña en TODAS las reservas', 'sg', sg.activa) + '<div class="fgrid">' + fld('Seña', 'sgtipo', '', { select: opts([['pct', 'Porcentaje'], ['monto', 'Monto fijo']], sg.tipo || 'pct') }) + fld('Valor', 'sgvalor', sg.valor || 50, { type: 'number', attrs: ' min="0"' }) + '</div>' +
       fld('Regalo de cumpleaños', 'regalo', (D.config.cumpleanos || {}).regalo || '', { attrs: ' placeholder="Ej: un corte gratis, 20% de descuento"', hint: 'Se ve en la reserva, en la tarjeta del cliente y en el saludo. Vacío = solo saludo.' }) +
       '<button class="btn btn-primary btn-sm" data-a="cfg-guardar">Guardar</button></div>' +
@@ -1500,7 +1533,8 @@
         else if (a === 'cfg-guardar') {
           var dias = parseInt(val('dias'), 10), mp = parseInt(val('minpago'), 10);
           await q(sb.from('config').upsert([
-            { clave: 'turnos', valor: Object.assign({}, cfgTurnos(), { dias_adelante: Math.min(120, Math.max(1, dias || 45)), minutos_pago: Math.min(120, Math.max(5, mp || 20)) }) },
+            { clave: 'turnos', valor: Object.assign({}, cfgTurnos(), { dias_adelante: Math.min(120, Math.max(1, dias || 45)), minutos_pago: Math.min(1440, Math.max(5, mp || 20)) }) },
+            { clave: 'transferencia', valor: { alias: val('tr-alias').trim(), titular: val('tr-titular').trim() } },
             { clave: 'sena_general', valor: { activa: val('sg'), tipo: val('sgtipo'), valor: num(val('sgvalor')) } },
             { clave: 'cumpleanos', valor: { activo: !!val('regalo').trim(), regalo: val('regalo').trim() } }]));
           toast('Guardado'); refrescar();
@@ -1526,7 +1560,7 @@
       '<label class="btn btn-ghost btn-sm" style="cursor:pointer">' + ic('camera') + 'Foto de referencia<input type="file" accept="image/*" id="es-file" hidden></label></div>' +
       '<div class="fgrid">' + fld('Nombre', 'nombre', d.nombre, { full: true }) + fld('Descripción', 'descripcion', d.descripcion, { area: true, full: true }) +
       fld('Duración', 'duracion', '', { select: opts([10, 15, 20, 30, 40, 45, 60, 75, 80, 90, 120, 150, 180].map(function(x){ return [x, x + ' min']; }), d.duracion) }) +
-      fld('Precio por transferencia', 'precio', d.precio, { type: 'number', attrs: ' min="0" step="100"', hint: 'También Mercado Pago y tarjeta. La seña se calcula sobre este precio.' }) +
+      fld('Precio por transferencia', 'precio', d.precio, { type: 'number', attrs: ' min="0" step="100"', hint: 'También para tarjeta. La seña se calcula sobre este precio.' }) +
       fld('Precio en efectivo', 'precio_efectivo', d.precio_efectivo == null ? '' : d.precio_efectivo, { type: 'number', attrs: ' min="0" step="100" placeholder="Igual"', hint: 'Dejalo vacío si es el mismo precio.' }) +
       fld('Orden', 'orden', d.orden, { type: 'number', attrs: ' min="0"' }) + '</div>' +
       chk('Suma sello en el Club Kairo', 'fid', d.cuenta_fidelidad) + chk('Se puede reservar (visible en la web)', 'activo', d.activo),
@@ -1566,7 +1600,7 @@
       fld('Ese día', 'modo', '', { select: opts([['cerrado', 'No se trabaja (cerrado)'], ['especial', 'Se trabaja con otro horario'], ['normal', 'Horario de siempre']], modo) }) +
       '<div id="fe-blq" class="field"' + (modo === 'especial' ? '' : ' hidden') + '><label>Horario de ese día</label><div class="blocks">' + (fe.bloques && fe.bloques.length ? fe.bloques : [[480, 1200]]).map(blkHtml).join('') + '<button type="button" class="linkbtn" data-blk="add" style="align-self:flex-start">+ Agregar franja</button></div></div>' +
       '<div id="fe-paso"' + (modo === 'cerrado' ? ' hidden' : '') + '>' + fld('Turnos cada', 'paso', '', { select: opts(pasoOpts(f), pf[f] || ''), hint: 'Ej: en las fiestas, turnos cada 30 min aunque los demás días sean cada 40.' }) + '</div>' +
-      '<div id="fe-pago"' + (modo === 'cerrado' ? ' hidden' : '') + '>' + chk('Se reserva con seña por Mercado Pago', 'pago', fe.requiere_pago) +
+      '<div id="fe-pago"' + (modo === 'cerrado' ? ' hidden' : '') + '>' + chk('Se reserva con seña por transferencia', 'pago', fe.requiere_pago) +
       '<div class="fgrid">' + fld('Seña', 'stipo', '', { select: opts([['pct', 'Porcentaje del servicio'], ['monto', 'Monto fijo']], fe.sena_tipo) }) + fld('Valor', 'svalor', fe.sena_valor, { type: 'number', attrs: ' min="0"', hint: 'Ej: 50 (%) o 5000 ($). El resto se paga en el local.' }) + '</div></div>' +
       fld('Nota (se ve en la web)', 'nota', fe.nota, { attrs: ' placeholder="Ej: Fiestas: 8 a 20 h"' }) +
       (f ? '<p style="margin-top:6px"><button type="button" class="linkbtn" id="fe-del" style="color:var(--red)">Borrar esta fecha especial</button></p>' : ''),

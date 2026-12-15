@@ -1,4 +1,4 @@
-// Al volver de Mercado Pago, la web confirma el pago sin esperar al webhook.
+// Pagos viejos de Mercado Pago: confirma el pago de quien vuelve con el link. Las señas nuevas son por transferencia.
 const { procesarPago, body, base, UUID } = require('./_lib');
 
 module.exports = async (req, res) => {

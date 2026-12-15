@@ -1,5 +1,5 @@
 /* Reservar: asistente de un paso por pantalla.
-   Barbero → Servicio → Día → Horario → Tus datos → (seña por Mercado Pago si el día la pide) → Listo. */
+   Barbero → Servicio → Día → Horario → Tus datos → (seña por transferencia si el día la pide) → Listo. */
 (function(){
   var K = window.KAIRO, $ = function(id){ return document.getElementById(id); };
   var ICON = '/img/icons.svg#';
@@ -97,7 +97,7 @@
       '<strong id="cal-title" aria-live="polite"></strong><button type="button" class="cal-nav" id="cal-next" aria-label="Mes siguiente">' + ic('chev') + '</button></div>' +
       '<div class="cal-dow" aria-hidden="true"><span>Lu</span><span>Ma</span><span>Mi</span><span>Ju</span><span>Vi</span><span>Sá</span><span>Do</span></div>' +
       '<div class="cal-days" id="cal-days"></div>' +
-      '<div class="cal-legend"><span><i style="background:var(--amber)"></i>Últimos horarios</span>' + (hayPago ? '<span><i style="background:#53BDEB"></i>Con seña por Mercado Pago</span>' : '') + '</div></div>';
+      '<div class="cal-legend"><span><i style="background:var(--amber)"></i>Últimos horarios</span>' + (hayPago ? '<span><i style="background:#53BDEB"></i>Con seña por transferencia</span>' : '') + '</div></div>';
   };
   A.dia = function(){
     var hoy = K.parse(K.now().ds);
@@ -169,9 +169,9 @@
         (K.efectivo(s) != null ? '<div class="tot"><dt>' + (sena ? 'Resta en efectivo' : 'En efectivo') + '</dt><dd>' + K.money(K.efectivo(s) - sena) + '</dd></div>' +
           '<div><dt>' + (sena ? 'Resta por transferencia' : 'Transferencia o tarjeta') + '</dt><dd>' + K.money(s.precio - sena) + '</dd></div>'
         : (sena ? '<div><dt>En el local</dt><dd>' + K.money(s.precio - sena) + '</dd></div>' : '') + '<div class="tot"><dt>Total</dt><dd>' + K.money(s.precio) + '</dd></div>') + '</dl></div>' +
-      (sena ? '<div class="pay-note">' + ic('card') + '<span>Este día se reserva con una <b>seña de ' + K.money(sena) + '</b> por Mercado Pago. Tenés 20 minutos para pagarla; si no, el horario se libera.</span></div>' : '') +
+      (sena ? '<div class="pay-note">' + ic('card') + '<span>Este día se reserva con una <b>seña de ' + K.money(sena) + '</b> por transferencia. Al confirmar te mostramos los datos y tenés ' + plazo() + ' para hacerla; si no, el horario se libera.</span></div>' : '') +
       '<p class="form-err" id="f-err" hidden></p>' +
-      '<button class="btn btn-primary btn-block" type="submit" id="f-go">' + (sena ? 'Pagar seña y reservar' : 'Confirmar turno') + ' ' + ic('arrow') + '</button>' +
+      '<button class="btn btn-primary btn-block" type="submit" id="f-go">' + (sena ? 'Reservar y ver datos para la seña' : 'Confirmar turno') + ' ' + ic('arrow') + '</button>' +
       '<p class="legal">Tus datos se usan solo para tu turno y tu tarjeta del Club Kairo.</p></form>';
   };
   A.datos = function(){
@@ -194,7 +194,7 @@
       K.rpc('reservar', { p_barbero: S.barbero || null, p_servicio: S.servicio, p_fecha: S.fecha, p_hora: S.hora,
         p_dni: dni, p_nombre: nom, p_telefono: tel, p_nota: $('f-nota').value.trim() || null, p_nacimiento: nac })
       .then(function(r){
-        if (r.requiere_pago) return pagar(r.id);
+        if (r.requiere_pago) { uncover(); return listo(Object.assign({ estado: 'pendiente_pago', pago_estado: 'pendiente', nombre: nom }, r)); }
         avisar(r.id);
         uncover(); listo(Object.assign({ estado: 'reservado', pago_estado: 'no_requiere', nombre: nom }, r));
       })
@@ -211,59 +211,77 @@
   // ---------- pago ----------
   function cover(t, p){ uncover(); document.body.insertAdjacentHTML('beforeend', '<div class="cover" id="cover" role="status"><div><div class="spin"></div><strong>' + t + '</strong><p>' + (p || '') + '</p></div></div>'); }
   function uncover(){ var c = $('cover'); if (c) c.remove(); }
-  function pagar(id){
-    cover('Te llevamos a Mercado Pago…', 'Pagá la seña para confirmar tu turno.');
-    return fetch('/api/pago', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turno: id }) })
-      .then(function(r){ return r.json().then(function(j){ if (!r.ok || !j.url) throw new Error(j.error || 'No pudimos abrir Mercado Pago.'); return j; }); })
-      .then(function(j){ location.href = j.url; })
-      .catch(function(e){
-        uncover();
-        K.rpc('turno_publico', { p_id: id }).then(function(t){ listo(t, e.message); });
-      });
+  function plazo(){ var m = (K.config && K.config.turnos && +K.config.turnos.minutos_pago) || 20; return m < 60 ? m + ' minutos' : m % 60 ? (m / 60).toFixed(1).replace('.', ',') + ' horas' : m === 60 ? '1 hora' : m / 60 + ' horas'; }
+  function datosTransf(){ var c = (K.config && K.config.transferencia) || {}; return { alias: String(c.alias || '').trim(), titular: String(c.titular || '').trim() }; }
+  function msgTurno(t){ return '• ' + t.servicio + ' con ' + t.barbero + '\n• ' + K.cap(K.nice(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h\n• A nombre de ' + t.nombre; }
+  // Avisa que transfirió: el turno deja de vencer y Ramiro lo verifica
+  function transferi(t){
+    cover('Registrando tu aviso…', 'Acordate de adjuntar el comprobante en el chat de WhatsApp.');
+    return fetch('/api/transferencia', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ turno: t.id }), keepalive: true })
+      .then(function(r){ return r.json().then(function(j){ if (!r.ok || !j.ok) throw new Error(j.error || 'No pudimos registrar tu aviso.'); }); })
+      .then(function(){ return K.rpc('turno_publico', { p_id: t.id }); })
+      .then(function(n){ uncover(); listo(n || t); })
+      .catch(function(e){ uncover(); listo(t, e.message || 'No pudimos registrar tu aviso. Probá de nuevo.'); });
+  }
+  function copiar(txt, b){
+    var ok = function(){ var a = b.textContent; b.textContent = 'Copiado ✓'; setTimeout(function(){ b.textContent = a; }, 1800); };
+    var viejo = function(){ var i = document.createElement('textarea'); i.value = txt; i.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(i); i.select(); try { if (document.execCommand('copy')) ok(); } catch(e){} i.remove(); };
+    if (navigator.clipboard) navigator.clipboard.writeText(txt).then(ok, viejo); else viejo();
   }
 
   // ---------- confirmación ----------
   function listo(t, errPago){
     $('back').hidden = true; $('count').textContent = ''; $('prog').style.width = '100%';
     history.replaceState({ fin: true }, '', '/reservar/?turno=' + t.id);
-    var aprobado = t.pago_estado === 'aprobado', pend = t.requiere_pago && !aprobado;
-    var rech = t.pago_estado === 'rechazado', venc = pend && t.vencido;
-    var nom = String(t.nombre || '').split(' ')[0];
-    var icono = venc || rech ? '<div class="ok bad">' + ic('close') + '</div>' : pend ? '<div class="ok wait">' + ic('clock') + '</div>' : '<div class="ok">' + ic('check') + '</div>';
-    var titulo = venc ? 'La reserva <span class="out">venció.</span>' : rech ? 'El pago no <span class="out">se aprobó.</span>' : pend ? 'Falta la <span class="out">seña.</span>' : '¡Listo' + (nom ? ', ' + K.esc(nom) : '') + '! <span class="out">Te esperamos.</span>';
-    var lead = venc ? 'Pasaron más de 20 minutos sin la seña y el horario se liberó. Podés reservar de nuevo.' :
-      rech ? 'Mercado Pago no aprobó el pago. Podés intentar con otro medio; el horario sigue guardado unos minutos.' :
-      pend ? (errPago ? errPago + ' ' : '') + 'Tu horario queda guardado 20 minutos. Pagá la seña para confirmarlo.' :
+    var aprobado = t.pago_estado === 'aprobado', canc = t.estado === 'cancelado';
+    var pend = !canc && t.requiere_pago && !aprobado && t.estado === 'pendiente_pago', venc = pend && t.vencido;
+    var verif = !canc && t.requiere_pago && !aprobado && t.estado === 'reservado';   // avisó que transfirió, falta que Ramiro lo vea
+    var nom = String(t.nombre || '').split(' ')[0], tr = datosTransf();
+    var icono = venc || canc ? '<div class="ok bad">' + ic('close') + '</div>' : pend || verif ? '<div class="ok wait">' + ic('clock') + '</div>' : '<div class="ok">' + ic('check') + '</div>';
+    var titulo = canc ? 'Este turno está <span class="out">cancelado.</span>' : venc ? 'La reserva <span class="out">venció.</span>' : pend ? 'Falta la <span class="out">seña.</span>' :
+      verif ? 'Estamos verificando <span class="out">tu seña.</span>' : '¡Listo' + (nom ? ', ' + K.esc(nom) : '') + '! <span class="out">Te esperamos.</span>';
+    var lead = canc ? 'Si querés otro horario, podés reservar de nuevo o escribirnos por WhatsApp.' :
+      venc ? 'Se pasó el plazo de ' + plazo() + ' para la seña. Si ya habías transferido, tocá “Ya transferí” y mandanos el comprobante.' :
+      pend ? 'Transferí <b>' + K.money(t.sena) + '</b> dentro de los próximos ' + plazo() + ' y tocá “Ya transferí” para que no se libere tu horario.' :
+      verif ? 'Tu horario está guardado. Si todavía no mandaste el comprobante, hacelo por WhatsApp: cuando veamos la transferencia, te confirmamos.' :
       'Tu turno quedó reservado' + (aprobado ? ' y la seña, pagada' : '') + '. Si no podés venir, avisanos por WhatsApp así liberamos el horario para otro.';
-    var msg = 'Hola! Vengo de la web de Kairo Studio Barbería. Reservé un turno:\n' +
-      '• ' + t.servicio + ' con ' + t.barbero + '\n• ' + K.cap(K.nice(t.fecha)) + ' a las ' + K.hm(t.hora) + ' h\n• A nombre de ' + t.nombre +
-      (aprobado ? '\n• Seña pagada por Mercado Pago: ' + K.money(t.sena) : '');
+    var msg = 'Hola! Vengo de la web de Kairo Studio Barbería. Reservé un turno:\n' + msgTurno(t) + (aprobado ? '\n• Seña pagada: ' + K.money(t.sena) : '');
+    var msgComp = 'Hola! Vengo de la web de Kairo Studio Barbería. Ya transferí la seña de ' + K.money(t.sena) + ' de mi turno:\n' + msgTurno(t) + '\nAcá va el comprobante:';
+    var msgAlias = 'Hola! Vengo de la web de Kairo Studio Barbería. Reservé un turno y quiero transferir la seña de ' + K.money(t.sena) + ':\n' + msgTurno(t) + '\n¿Me pasás el alias?';
+    var caja = !pend || venc ? '' : tr.alias ?
+      '<div class="sum transf"><dl><div><dt>Alias o CVU</dt><dd><b id="tr-alias">' + K.esc(tr.alias) + '</b> <button type="button" class="copy" data-copy="' + K.esc(tr.alias) + '">Copiar</button></dd></div>' +
+        (tr.titular ? '<div><dt>A nombre de</dt><dd>' + K.esc(tr.titular) + '</dd></div>' : '') +
+        '<div class="tot"><dt>Seña a transferir</dt><dd>' + K.money(t.sena) + '</dd></div></dl></div>' :
+      '<div class="pay-note" style="max-width:520px;margin-inline:auto;text-align:left">' + ic('wa') + '<span>Pedinos el alias por WhatsApp y transferí <b>' + K.money(t.sena) + '</b> para confirmar tu turno.</span></div>';
     var gcal = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('Turno en Kairo Studio Barbería') +
       '&dates=' + gdate(t.fecha, t.hora) + '/' + gdate(t.fecha, t.hora + t.duracion) + '&ctz=America/Argentina/Buenos_Aires' +
       '&details=' + encodeURIComponent(t.servicio + ' con ' + t.barbero) + '&location=' + encodeURIComponent(K.CFG.direccion + ', ' + K.CFG.ciudad);
-    var botones = venc ? '<a class="btn btn-primary" href="/reservar/">Reservar de nuevo ' + ic('arrow') + '</a>' :
-      pend ? '<button class="btn btn-primary" type="button" id="re-pagar">Pagar seña de ' + K.money(t.sena) + ' ' + ic('arrow') + '</button>' :
+    var comp = '<a class="btn btn-wa" id="ya-transf" href="' + K.waLink(msgComp) + '" target="_blank" rel="noopener">' + ic('wa') + (verif ? 'Mandar el comprobante' : 'Ya transferí: mandar comprobante') + '</a>';
+    var botones = canc ? '<a class="btn btn-primary" href="/reservar/">Reservar de nuevo ' + ic('arrow') + '</a>' :
+      venc ? comp + '<a class="btn btn-ghost" href="/reservar/">Reservar de nuevo</a>' :
+      pend ? (tr.alias ? '' : '<a class="btn btn-primary" href="' + K.waLink(msgAlias) + '" target="_blank" rel="noopener">' + ic('wa') + 'Pedir el alias</a>') + comp :
+      verif ? comp :
       '<a class="btn btn-wa" href="' + K.waLink(msg) + '" target="_blank" rel="noopener">' + ic('wa') + 'Avisar a Kairo por WhatsApp</a>' +
       '<a class="btn btn-ghost" href="' + gcal + '" target="_blank" rel="noopener">' + ic('calendar') + 'Agendar en mi calendario</a>';
-    view.innerHTML = '<div class="wz-step done">' + icono + '<h1>' + titulo + '</h1><p class="lead">' + lead + '</p>' +
+    view.innerHTML = '<div class="wz-step done">' + icono + '<h1>' + titulo + '</h1><p class="lead">' + lead + '</p>' + (errPago ? '<p class="form-err" role="alert" style="max-width:520px;margin:0 auto 18px">' + K.esc(errPago) + '</p>' : '') + caja +
       '<div class="sum"><dl>' +
         '<div><dt>Día</dt><dd>' + K.cap(K.nice(t.fecha)) + '</dd></div>' +
         '<div><dt>Hora</dt><dd>' + K.hm(t.hora) + ' h</dd></div>' +
         '<div><dt>Barbero</dt><dd>' + K.esc(t.barbero || '') + '</dd></div>' +
         '<div><dt>Servicio</dt><dd>' + K.esc(t.servicio || '') + '</dd></div>' +
         '<div><dt>Dónde</dt><dd>' + K.esc(K.CFG.direccion) + '</dd></div>' +
-        (aprobado ? '<div><dt>Seña pagada</dt><dd>' + K.money(t.sena) + '</dd></div><div class="tot"><dt>Resta en el local</dt><dd>' + K.money(t.precio - t.sena) + '</dd></div>' :
-          '<div class="tot"><dt>' + (pend ? 'Total' : 'Se abona en el local') + '</dt><dd>' + K.money(t.precio) + '</dd></div>') +
-        (dtoEf(t) ? '<div><dt>Pagando en efectivo</dt><dd>' + K.money(t.precio - (aprobado ? t.sena : 0) - dtoEf(t)) + '</dd></div>' : '') +
+        (aprobado || pend || verif ? '<div><dt>' + (aprobado ? 'Seña pagada' : verif ? 'Seña (a verificar)' : 'Seña') + '</dt><dd>' + K.money(t.sena) + '</dd></div><div class="tot"><dt>Resta en el local</dt><dd>' + K.money(t.precio - t.sena) + '</dd></div>' :
+          '<div class="tot"><dt>' + (canc ? 'Total' : 'Se abona en el local') + '</dt><dd>' + K.money(t.precio) + '</dd></div>') +
+        (dtoEf(t) && !canc ? '<div><dt>' + (t.requiere_pago ? 'Pagando el resto en efectivo' : 'Pagando en efectivo') + '</dt><dd>' + K.money(t.precio - (aprobado || pend || verif ? t.sena : 0) - dtoEf(t)) + '</dd></div>' : '') +
       '</dl></div><div class="ctas">' + botones +
-      (pend && !venc ? '<a class="btn btn-ghost" href="' + K.waLink('Hola! Vengo de la web de Kairo Studio Barbería. Quiero reservar el ' + K.nice(t.fecha) + ' a las ' + K.hm(t.hora) + ' h y tengo un problema con la seña.') + '" target="_blank" rel="noopener">' + ic('wa') + 'Escribinos</a>' : '') +
       '<a class="btn btn-ghost" href="/">Volver al inicio</a></div></div>';
-    var rp = $('re-pagar'); if (rp) rp.addEventListener('click', function(){ pagar(t.id); });
+    var yt = $('ya-transf'); if (yt && pend) yt.addEventListener('click', function(){ transferi(t); });   // el link abre WhatsApp y acá queda registrado
+    view.querySelectorAll('[data-copy]').forEach(function(b){ b.addEventListener('click', function(){ copiar(b.dataset.copy, b); }); });
     window.scrollTo(0, 0);
   }
   function gdate(ds, m){ return ds.replace(/-/g, '') + 'T' + K.pad(Math.floor(m / 60)) + K.pad(m % 60) + '00'; }
 
-  // Vuelta desde Mercado Pago o link a un turno: /reservar/?turno=<id>
+  // Link a un turno: /reservar/?turno=<id> (payment_id: pagos viejos de Mercado Pago)
   function verTurno(id){
     view.innerHTML = '<div class="cal-load"><div class="spin"></div>Verificando tu turno…</div>';
     var pid = qs.get('payment_id') || qs.get('collection_id');
